@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { doc, getDoc } from 'firebase/firestore';
 import { format, parseISO } from 'date-fns';
 import { Printer, CheckCircle2, Clock, XCircle } from 'lucide-react';
 
-import { useFirestore } from '@/firebase';
+import { ApiError, getJson } from '@/lib/api-client';
 import { toDate } from '@/lib/utils';
 import type { Bill, HotelSetting } from '@/lib/types';
+
+type PublicBill = Omit<Bill, 'bookingId' | 'guestId'>;
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -39,8 +40,7 @@ function PaymentStatusBadge({ status }: { status: Bill['paymentStatus'] }) {
 }
 
 export function BillPageClient({ id }: { id: string }) {
-  const firestore = useFirestore();
-  const [bill, setBill] = useState<(Bill & { id: string }) | null>(null);
+  const [bill, setBill] = useState<PublicBill | null>(null);
   const [settings, setSettings] = useState<HotelSetting | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -48,29 +48,22 @@ export function BillPageClient({ id }: { id: string }) {
   useEffect(() => {
     async function fetchData() {
       try {
-        const [billSnap, settingsSnap] = await Promise.all([
-          getDoc(doc(firestore, 'bills', id)),
-          getDoc(doc(firestore, 'settings', 'main')),
-        ]);
-
-        if (!billSnap.exists()) {
-          setError('Invoice not found. The link may be invalid or the invoice may have been removed.');
-          return;
-        }
-
-        setBill({ ...(billSnap.data() as Bill), id: billSnap.id });
-        if (settingsSnap.exists()) {
-          setSettings(settingsSnap.data() as HotelSetting);
-        }
-      } catch {
-        setError('Failed to load invoice. Please try again.');
+        const data = await getJson<{ bill: PublicBill; settings: HotelSetting | null }>(`/api/bills/${encodeURIComponent(id)}`);
+        setBill(data.bill);
+        setSettings(data.settings);
+      } catch (err) {
+        setError(
+          err instanceof ApiError && err.status === 404
+            ? 'Invoice not found. The link may be invalid or the invoice may have been removed.'
+            : 'Failed to load invoice. Please try again.'
+        );
       } finally {
         setLoading(false);
       }
     }
 
     fetchData();
-  }, [firestore, id]);
+  }, [id]);
 
   if (loading) {
     return (

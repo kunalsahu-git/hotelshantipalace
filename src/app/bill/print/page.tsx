@@ -1,12 +1,11 @@
 'use client';
 
 import { Suspense, useEffect, useState } from 'react';
-import { doc, getDoc } from 'firebase/firestore';
 import { format, parseISO } from 'date-fns';
 import { useSearchParams } from 'next/navigation';
 import { Printer, XCircle } from 'lucide-react';
 
-import { useFirestore } from '@/firebase';
+import { ApiError, getJson } from '@/lib/api-client';
 import { toDate } from '@/lib/utils';
 import type { Bill, HotelSetting } from '@/lib/types';
 import { Button } from '@/components/ui/button';
@@ -199,7 +198,6 @@ function SingleInvoice({
 
 function BulkPrintContent() {
   const searchParams = useSearchParams();
-  const firestore = useFirestore();
   const ids = (searchParams.get('ids') ?? '').split(',').filter(Boolean);
 
   const [bills, setBills] = useState<BillWithId[]>([]);
@@ -216,25 +214,23 @@ function BulkPrintContent() {
 
     async function fetchAll() {
       try {
-        const [settingsSnap, ...billSnaps] = await Promise.all([
-          getDoc(doc(firestore, 'settings', 'main')),
-          ...ids.map(id => getDoc(doc(firestore, 'bills', id))),
-        ]);
+        const data = await getJson<{ bills: BillWithId[]; settings: HotelSetting | null }>(
+          `/api/bills?ids=${encodeURIComponent(ids.join(','))}`
+        );
+        setSettings(data.settings);
 
-        if (settingsSnap.exists()) setSettings(settingsSnap.data() as HotelSetting);
-
-        const fetched: BillWithId[] = billSnaps
-          .filter(s => s.exists())
-          .map(s => ({ ...(s.data() as Bill), id: s.id }));
-
-        if (fetched.length === 0) {
+        if (data.bills.length === 0) {
           setError('None of the requested bills were found.');
           return;
         }
 
-        setBills(fetched);
-      } catch {
-        setError('Failed to load bills. Please try again.');
+        setBills(data.bills);
+      } catch (err) {
+        setError(
+          err instanceof ApiError && err.status === 401
+            ? 'Please sign in to the admin panel to print bills.'
+            : 'Failed to load bills. Please try again.'
+        );
       } finally {
         setLoading(false);
       }
@@ -242,7 +238,7 @@ function BulkPrintContent() {
 
     fetchAll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firestore]);
+  }, []);
 
   // Auto-trigger print once all bills are loaded
   useEffect(() => {

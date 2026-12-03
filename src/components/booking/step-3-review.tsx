@@ -1,26 +1,25 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useFormContext } from 'react-hook-form';
 import { useRouter } from 'next/navigation';
 import { format, differenceInDays } from 'date-fns';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import type { BookingFormData } from '@/lib/schemas';
-import type { Booking, RoomCategory } from '@/lib/types';
-import { useFirestore, errorEmitter, FirestorePermissionError } from '@/firebase';
+import type { RoomCategory } from '@/lib/types';
+import { errorMessage, postJson } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import { ArrowLeft, PartyPopper } from 'lucide-react';
 
 export function Step3Review({ prevStep, allRooms }: { prevStep: () => void; allRooms: RoomCategory[] }) {
   const { getValues } = useFormContext<BookingFormData>();
   const router = useRouter();
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const honeypot = useRef<HTMLInputElement>(null);
 
   const data = getValues();
   const room = allRooms.find((r) => r.id === data.categoryId);
@@ -44,70 +43,43 @@ export function Step3Review({ prevStep, allRooms }: { prevStep: () => void; allR
 
   const handleConfirmBooking = async () => {
     setIsSubmitting(true);
-    if (!firestore) {
-      toast({ variant: 'destructive', title: 'Error', description: 'Database connection not found.' });
-      setIsSubmitting(false);
-      return;
-    }
-
-    // P2.7 — create guest profile on website booking
-    let guestId: string | undefined;
     try {
-      const guestRef = await addDoc(collection(firestore, 'guests'), {
-        name: data.guestName,
-        email: data.guestEmail,
-        phone: data.guestPhone,
-        totalStays: 0,
-        source: 'website',
-        createdAt: serverTimestamp(),
+      // The server re-checks everything and works out the price itself.
+      const { id } = await postJson<{ id: string }>('/api/bookings', {
+        guestName: data.guestName,
+        guestEmail: data.guestEmail,
+        guestPhone: data.guestPhone,
+        numberOfGuests: data.numberOfGuests,
+        numberOfRooms,
+        specialRequests: data.specialRequests || '',
+        categoryId: room.id,
+        checkIn: format(data.checkIn, 'yyyy-MM-dd'),
+        checkOut: format(data.checkOut, 'yyyy-MM-dd'),
+        website: honeypot.current?.value ?? '',
       });
-      guestId = guestRef.id;
-    } catch {
-      // Non-fatal — booking can still be created without a guest profile
+      router.push(`/booking-confirmed?id=${id}`);
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not complete your booking',
+        description: errorMessage(err),
+      });
+      setIsSubmitting(false);
     }
-
-    const bookingPayload: Omit<Booking, 'id' | 'createdAt'> = {
-      guestName: data.guestName,
-      guestEmail: data.guestEmail,
-      guestPhone: data.guestPhone,
-      numberOfGuests: data.numberOfGuests,
-      numberOfRooms: numberOfRooms,
-      specialRequests: data.specialRequests || '',
-      categoryId: room.id,
-      categoryName: room.name,
-      checkIn: format(data.checkIn, 'yyyy-MM-dd'),
-      checkOut: format(data.checkOut, 'yyyy-MM-dd'),
-      numberOfNights: numberOfNights,
-      totalPrice: totalPrice,
-      status: 'reserved',
-      bookingType: 'advance',
-      source: 'website',
-      ...(guestId ? { guestId } : {}),
-    };
-
-    const bookingsCollection = collection(firestore, 'bookings');
-
-    addDoc(bookingsCollection, {
-        ...bookingPayload,
-        createdAt: serverTimestamp(),
-    })
-    .then(docRef => {
-        router.push(`/booking-confirmed?id=${docRef.id}`);
-    })
-    .catch(async (serverError) => {
-        const permissionError = new FirestorePermissionError({
-            path: 'bookings',
-            operation: 'create',
-            requestResourceData: bookingPayload,
-          });
-        errorEmitter.emit('permission-error', permissionError);
-    }).finally(() => {
-        setIsSubmitting(false);
-    });
   };
 
   return (
     <div className="space-y-8">
+      {/* Spam trap: invisible to people, tempting to bots. */}
+      <input
+        ref={honeypot}
+        type="text"
+        name="website"
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+        className="absolute -left-[9999px] h-0 w-0 opacity-0"
+      />
       <div>
         <h2 className="text-2xl font-bold">Review & Confirm</h2>
         <p className="text-muted-foreground">Please review your booking details before confirming.</p>

@@ -2,8 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { doc, getDoc, updateDoc, serverTimestamp, collection, addDoc } from 'firebase/firestore';
-import { initializeFirebase } from '@/firebase';
+import { ApiError, getJson, postJson } from '@/lib/api-client';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,14 +15,10 @@ import { useToast } from '@/hooks/use-toast';
 interface BookingData {
   id: string;
   guestName: string;
-  guestPhone: string;
-  guestEmail: string;
-  guestId?: string;
   checkIn: string;
   checkOut: string;
   numberOfGuests: number;
   status: string;
-  source?: 'website' | 'admin';
 }
 
 interface GuestForm {
@@ -39,14 +34,11 @@ interface GuestForm {
 
 // ─── Cloudinary upload ─────────────────────────────────────────────────────────
 
-async function uploadIdPhoto(file: File, guestId: string, side: 'front' | 'back', guestIndex: number): Promise<string> {
-  const signRes = await fetch('/api/cloudinary/sign', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ guestId, side, guestIndex }),
-  });
-  if (!signRes.ok) throw new Error('Failed to get upload signature');
-  const { signature, timestamp, apiKey, cloudName, folder, publicId } = await signRes.json();
+async function uploadIdPhoto(file: File, bookingId: string, side: 'front' | 'back', guestIndex: number): Promise<string> {
+  // The server picks the guest's folder from the booking; we only ask for a signature.
+  const { signature, timestamp, apiKey, cloudName, folder, publicId } = await postJson<{
+    signature: string; timestamp: number; apiKey: string; cloudName: string; folder: string; publicId: string;
+  }>(`/api/checkin/${encodeURIComponent(bookingId)}/sign`, { side, guestIndex });
 
   const formData = new FormData();
   formData.append('file', file);
@@ -258,8 +250,6 @@ export default function CheckinUploadPage() {
   const bookingId = params.bookingId as string;
   const { toast } = useToast();
 
-  const [firestore, setFirestore] = useState<any>(null);
-  const [initialized, setInitialized] = useState(false);
   const [booking, setBooking] = useState<BookingData | null>(null);
   const [loading, setLoading] = useState(true);
   const [alreadySubmitted, setAlreadySubmitted] = useState(false);
@@ -268,50 +258,25 @@ export default function CheckinUploadPage() {
   const [guests, setGuests] = useState<GuestForm[]>([EMPTY_GUEST()]);
 
   useEffect(() => {
-    const { firestore: fs } = initializeFirebase();
-    setFirestore(fs);
-    setInitialized(true);
-  }, []);
-
-  useEffect(() => {
-    if (!initialized || !firestore) return;
-
     const fetchBooking = async () => {
       try {
-        const bookingRef = doc(firestore, 'bookings', bookingId);
-        const snap = await getDoc(bookingRef);
-        if (!snap.exists()) {
+        const data = await getJson<{ booking: BookingData; alreadySubmitted: boolean }>(
+          `/api/checkin/${encodeURIComponent(bookingId)}`
+        );
+        const numGuests = Math.max(1, data.booking.numberOfGuests || 1);
+
+        setBooking(data.booking);
+        setGuests([
+          { ...EMPTY_GUEST(), name: data.booking.guestName },
+          ...Array.from({ length: numGuests - 1 }, EMPTY_GUEST),
+        ]);
+        if (data.alreadySubmitted) setAlreadySubmitted(true);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
           toast({ variant: 'destructive', title: 'Error', description: 'Booking not found.' });
           router.push('/');
           return;
         }
-
-        const data = { ...snap.data(), id: snap.id } as BookingData;
-        const numGuests = Math.max(1, data.numberOfGuests || 1);
-
-        let currentGuestId = data.guestId;
-        if (!currentGuestId) {
-          const guestRef = await addDoc(collection(firestore, 'guests'), {
-            name: data.guestName, email: data.guestEmail, phone: data.guestPhone,
-            totalStays: 0, source: data.source || 'website', createdAt: serverTimestamp(),
-          });
-          currentGuestId = guestRef.id;
-          await updateDoc(bookingRef, { guestId: currentGuestId });
-          data.guestId = currentGuestId;
-        }
-
-        setBooking(data);
-        setGuests([
-          { ...EMPTY_GUEST(), name: data.guestName },
-          ...Array.from({ length: numGuests - 1 }, EMPTY_GUEST),
-        ]);
-
-        const guestSnap = await getDoc(doc(firestore, 'guests', currentGuestId));
-        if (guestSnap.exists()) {
-          const gd = guestSnap.data();
-          if (gd.idFrontUrl && gd.idUploadedAt) setAlreadySubmitted(true);
-        }
-      } catch (err) {
         console.error('Error fetching booking:', err);
         toast({ variant: 'destructive', title: 'Error', description: 'Could not load check-in. Please try again.' });
       } finally {
@@ -320,7 +285,7 @@ export default function CheckinUploadPage() {
     };
 
     fetchBooking();
-  }, [initialized, firestore, bookingId, router, toast]);
+  }, [bookingId, router, toast]);
 
   const updateGuest = useCallback((index: number, patch: Partial<GuestForm>) => {
     setGuests(prev => prev.map((g, i) => i === index ? { ...g, ...patch } : g));
@@ -337,7 +302,7 @@ export default function CheckinUploadPage() {
   };
 
   const handleSubmit = async () => {
-    if (!firestore || !booking?.guestId) {
+    if (!booking) {
       toast({ variant: 'destructive', title: 'Error', description: 'System not ready. Please try again.' });
       return;
     }
@@ -349,57 +314,46 @@ export default function CheckinUploadPage() {
 
     setSubmitting(true);
     try {
-      const total = guests.filter((g, i) => i === 0 || g.frontFile || g.name.trim()).length;
-      let uploaded = 0;
-
       // Primary guest — always saved
       setUploadProgress('Uploading primary guest ID...');
-      const primaryUpdates: Record<string, any> = {
+      const primary = {
         age: parseInt(guests[0].age),
         idType: guests[0].idType,
-        idNumber: guests[0].idNumber,
-        idUploadedAt: serverTimestamp(),
+        idNumber: guests[0].idNumber.trim(),
+        idFrontUrl: await uploadIdPhoto(guests[0].frontFile!, booking.id, 'front', 0),
+        idBackUrl: guests[0].backFile ? await uploadIdPhoto(guests[0].backFile, booking.id, 'back', 0) : undefined,
       };
-      primaryUpdates.idFrontUrl = await uploadIdPhoto(guests[0].frontFile!, booking.guestId, 'front', 0);
-      if (guests[0].backFile) {
-        primaryUpdates.idBackUrl = await uploadIdPhoto(guests[0].backFile, booking.guestId, 'back', 0);
-      }
-      await updateDoc(doc(firestore, 'guests', booking.guestId), primaryUpdates);
-      uploaded++;
 
       // Additional guests — only save if they filled anything in
-      const additionalGuests = [];
+      const additional: Record<string, unknown>[] = [];
       for (let i = 1; i < guests.length; i++) {
         const g = guests[i];
         const hasAnyData = g.name.trim() || g.idNumber.trim() || g.frontFile;
         if (!hasAnyData) continue; // skip completely empty additional guest rows
 
         setUploadProgress(`Uploading guest ${i + 1} ID...`);
-        const entry: Record<string, any> = {
+        additional.push({
           name: g.name.trim() || `Guest ${i + 1}`,
           age: g.age ? parseInt(g.age) : null,
           idType: g.idType || null,
           idNumber: g.idNumber.trim() || null,
-        };
-        if (g.frontFile) {
-          entry.idFrontUrl = await uploadIdPhoto(g.frontFile, booking.guestId, 'front', i);
-        }
-        if (g.backFile) {
-          entry.idBackUrl = await uploadIdPhoto(g.backFile, booking.guestId, 'back', i);
-        }
-        additionalGuests.push(entry);
-        uploaded++;
+          idFrontUrl: g.frontFile ? await uploadIdPhoto(g.frontFile, booking.id, 'front', i) : undefined,
+          idBackUrl: g.backFile ? await uploadIdPhoto(g.backFile, booking.id, 'back', i) : undefined,
+        });
       }
 
-      if (additionalGuests.length > 0) {
-        await updateDoc(doc(firestore, 'bookings', booking.id), { additionalGuests });
-      }
+      setUploadProgress('Saving...');
+      await postJson(`/api/checkin/${encodeURIComponent(booking.id)}`, { primary, additional });
 
       toast({ title: 'Submitted!', description: 'Check-in documents received. See you at the front desk!' });
       setAlreadySubmitted(true);
     } catch (err) {
       console.error('Error uploading:', err);
-      toast({ variant: 'destructive', title: 'Upload failed', description: 'Please try again.' });
+      toast({
+        variant: 'destructive',
+        title: 'Upload failed',
+        description: err instanceof ApiError ? err.message : 'Please try again.',
+      });
     } finally {
       setSubmitting(false);
       setUploadProgress('');
