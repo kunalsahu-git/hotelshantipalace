@@ -9,6 +9,15 @@ export type RawDoc = Record<string, unknown>;
 /** Firestore field name → Postgres column, where they differ. */
 const ALIASES: Record<string, Record<string, string[]>> = {
   settings: { logoUrl: ['logoURL'] },
+  // An earlier version of the booking form used different field names.
+  bookings: {
+    guestName: ['fullName'],
+    guestPhone: ['phone'],
+    guestEmail: ['email'],
+    numberOfGuests: ['guests'],
+    categoryId: ['roomTypeId'],
+    categoryName: ['roomTypeName'],
+  },
 };
 
 const IST_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });

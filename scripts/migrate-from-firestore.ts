@@ -111,7 +111,8 @@ async function main() {
       }
       if (name === 'bookings') {
         fb.numberOfGuests = 1;
-        fb.categoryName = catNames.get(String(data.categoryId)) ?? data.categoryId;
+        const catId = data.categoryId ?? data.roomTypeId;
+        fb.categoryName = catNames.get(String(catId)) ?? catId;
         const ci = toDay(data.checkIn);
         const co = toDay(data.checkOut);
         if (ci && co) fb.numberOfNights = Math.max(1, Math.round((Date.parse(co) - Date.parse(ci)) / 86_400_000));
