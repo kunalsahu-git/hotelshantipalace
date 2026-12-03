@@ -2,11 +2,11 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { collection, query, orderBy, runTransaction, doc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { format, addDays, differenceInCalendarDays, parseISO } from 'date-fns';
 import { LogIn, LogOut, UserCheck, UserX, CheckCircle2, Plus } from 'lucide-react';
 
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
+import { errorMessage } from '@/lib/api-client';
 import type { Booking, Room } from '@/lib/types';
 import { roomCategories } from '@/lib/mock-data';
 import { Button } from '@/components/ui/button';
@@ -84,7 +84,6 @@ function WalkInDialog({
   onOpenChange: (v: boolean) => void;
   onCreated: () => void;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const today = format(new Date(), 'yyyy-MM-dd');
@@ -104,7 +103,6 @@ function WalkInDialog({
   const totalPrice = (selectedCategory?.basePrice ?? 0) * numberOfNights;
 
   const handleCreate = async () => {
-    if (!firestore) return;
     if (!guestName.trim() || !guestPhone.trim()) {
       toast({ variant: 'destructive', title: 'Error', description: 'Guest name and phone are required.' });
       return;
@@ -116,35 +114,17 @@ function WalkInDialog({
 
     setSaving(true);
     try {
-      // Create guest record
-      const guestRef = await addDoc(collection(firestore, 'guests'), {
-        name: guestName.trim(),
-        phone: guestPhone.trim(),
-        email: guestEmail.trim(),
-        totalStays: 0,
-        source: 'walkin',
-        createdAt: serverTimestamp(),
-      });
-
-      // Create booking
-      await addDoc(collection(firestore, 'bookings'), {
-        guestId: guestRef.id,
+      // Guest profile (found by phone number or created) and booking are saved together on the server.
+      await admin.createBooking({
         guestName: guestName.trim(),
         guestPhone: guestPhone.trim(),
         guestEmail: guestEmail.trim(),
+        numberOfGuests,
         categoryId,
-        categoryName: selectedCategory?.name ?? '',
         checkIn: today,
         checkOut,
-        numberOfNights,
-        numberOfGuests,
-        numberOfRooms: 1,
-        status: 'reserved',
-        bookingType: 'walkin',
-        source: 'admin',
-        totalPrice,
         specialRequests: specialRequests.trim(),
-        createdAt: serverTimestamp(),
+        bookingType: 'walkin',
       });
 
       toast({ title: 'Walk-in Created', description: `${guestName} added to today's arrivals.` });
@@ -157,7 +137,7 @@ function WalkInDialog({
       setCheckOut(tomorrow); setNumberOfGuests(1); setSpecialRequests('');
     } catch (err) {
       console.error(err);
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to create walk-in booking.' });
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to create walk-in booking.') });
     } finally {
       setSaving(false);
     }
@@ -259,24 +239,14 @@ function WalkInDialog({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function CheckinPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [checkInBooking, setCheckInBooking] = useState<BookingWithId | null>(null);
   const [checkOutDone, setCheckOutDone] = useState<BookingWithId | null>(null);
   const [walkInOpen, setWalkInOpen] = useState(false);
 
-  const bookingsQuery = useMemoFirebase(
-    () => firestore ? query(collection(firestore, 'bookings'), orderBy('checkIn', 'asc')) : null,
-    [firestore]
-  );
-  const { data: bookings, isLoading: bookingsLoading } = useCollection<Booking>(bookingsQuery);
-
-  const roomsQuery = useMemoFirebase(
-    () => firestore ? collection(firestore, 'rooms') : null,
-    [firestore]
-  );
-  const { data: rooms } = useCollection<Room>(roomsQuery);
+  const { data: bookings, isLoading: bookingsLoading } = useAdminCollection<Booking>('bookings', { sort: 'checkIn', dir: 'asc' });
+  const { data: rooms } = useAdminCollection<Room>('rooms');
 
   const today = format(new Date(), 'yyyy-MM-dd');
 
@@ -300,60 +270,28 @@ export default function CheckinPage() {
   };
 
   const handleCheckInConfirm = async (booking: BookingWithId, room: RoomWithId, paymentType: 'advance' | 'paylater') => {
-    if (!firestore) return;
     setLoadingId(booking.id);
     try {
-      await runTransaction(firestore, async tx => {
-        tx.update(doc(firestore, 'bookings', booking.id), {
-          status: 'checked_in',
-          roomId: room.id,
-          roomNumber: room.roomNumber,
-          paymentType,
-        });
-        tx.update(doc(firestore, 'rooms', room.id), {
-          status: 'occupied',
-          currentBookingId: booking.id,
-        });
-      });
+      await admin.checkIn({ bookingId: booking.id, roomId: room.id, paymentType });
       toast({
         title: 'Checked In',
         description: `${booking.guestName} → Room ${room.roomNumber}. Payment: ${paymentType === 'advance' ? 'Advance Paid' : 'Pay at Checkout'}.`
       });
       setCheckInBooking(null);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Check-in failed. Try again.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Check-in failed. Try again.') });
     } finally {
       setLoadingId(null);
     }
   };
 
   const handleCheckOut = async (booking: BookingWithId) => {
-    if (!firestore) return;
     setLoadingId(booking.id);
     try {
-      await runTransaction(firestore, async tx => {
-        let currentTotalStays: number | null = null;
-        const guestRef = booking.guestId ? doc(firestore, 'guests', booking.guestId) : null;
-        if (guestRef) {
-          const guestSnap = await tx.get(guestRef);
-          if (guestSnap.exists()) currentTotalStays = guestSnap.data().totalStays ?? 0;
-        }
-
-        tx.update(doc(firestore, 'bookings', booking.id), { status: 'checked_out' });
-        if (booking.roomId) {
-          tx.update(doc(firestore, 'rooms', booking.roomId), {
-            status: 'dirty',
-            housekeepingStatus: 'dirty',
-            currentBookingId: null,
-          });
-        }
-        if (guestRef && currentTotalStays !== null) {
-          tx.update(guestRef, { totalStays: currentTotalStays + 1 });
-        }
-      });
+      await admin.checkOut(booking.id);
       setCheckOutDone(booking);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Check-out failed. Try again.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Check-out failed. Try again.') });
     } finally {
       setLoadingId(null);
     }

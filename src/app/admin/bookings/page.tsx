@@ -1,19 +1,6 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
-import {
-  collection,
-  query,
-  orderBy,
-  where,
-  doc,
-  getDoc,
-  addDoc,
-  updateDoc,
-  runTransaction,
-  getDocs,
-  serverTimestamp,
-} from 'firebase/firestore';
 import { format, parseISO, differenceInDays, isValid } from 'date-fns';
 import {
   LogIn,
@@ -36,7 +23,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 
 import Link from 'next/link';
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
+import { errorMessage } from '@/lib/api-client';
 import type { Booking, Room } from '@/lib/types';
 import { toDate } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
@@ -217,7 +205,6 @@ function EditBookingDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const form = useForm<EditBookingData>({
@@ -241,12 +228,11 @@ function EditBookingDialog({
   if (!booking) return null;
 
   const onSubmit = async (data: EditBookingData) => {
-    if (!firestore) return;
     const numberOfNights = differenceInDays(data.checkOut, data.checkIn);
     const perNight = booking.numberOfNights > 0 ? (booking.totalPrice ?? 0) / booking.numberOfNights : 0;
     const totalPrice = Math.round(perNight * numberOfNights);
     try {
-      await updateDoc(doc(firestore, 'bookings', booking.id), {
+      await admin.update('bookings', booking.id, {
         checkIn: format(data.checkIn, 'yyyy-MM-dd'),
         checkOut: format(data.checkOut, 'yyyy-MM-dd'),
         numberOfNights,
@@ -256,8 +242,8 @@ function EditBookingDialog({
       });
       toast({ title: 'Booking Updated', description: `Booking for ${booking.guestName} updated.` });
       onOpenChange(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to update booking.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to update booking.') });
     }
   };
 
@@ -354,7 +340,6 @@ function ExtendStayDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [newCheckOut, setNewCheckOut] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -369,59 +354,16 @@ function ExtendStayDialog({
     : 0;
 
   const handleSubmit = async () => {
-    if (!firestore || !booking || !newCheckOut || newCheckOut <= booking.checkOut) return;
+    if (!booking || !newCheckOut || newCheckOut <= booking.checkOut) return;
     setIsSubmitting(true);
     try {
-      const totalNights = differenceInDays(parseISO(newCheckOut), parseISO(booking.checkIn));
-      
-      // Update booking
-      await updateDoc(doc(firestore, 'bookings', booking.id), {
-        checkOut: newCheckOut,
-        numberOfNights: totalNights,
-      });
-      
-      // Check if a draft bill exists and update it
-      const billQuery = query(collection(firestore, 'bills'), 
-        where('bookingId', '==', booking.id),
-        where('isFinal', '==', false)
-      );
-      const billSnap = await getDocs(billQuery);
-      
-      if (!billSnap.empty) {
-        const billId = billSnap.docs[0].id;
-        const currentBill = billSnap.docs[0].data();
-        
-        // Get room rate from category
-        const roomSnap = await getDoc(doc(firestore, 'rooms', booking.roomId || ''));
-        const roomData = roomSnap.data();
-        const categoryId = roomData?.categoryId;
-        
-        const { roomCategories } = await import('@/lib/mock-data');
-        const category = roomCategories.find(c => c.id === categoryId);
-        const roomCharges = category ? totalNights * category.basePrice : 0;
-        
-        // Recalculate totals
-        const taxRate = 12;
-        const extraCharges = (currentBill.extraCharges || []).reduce((sum: number, e: any) => sum + (e.amount || 0), 0);
-        const discountAmount = currentBill.discountAmount || 0;
-        const subtotal = roomCharges + extraCharges - discountAmount;
-        const taxAmount = Math.round((subtotal * taxRate) / 100);
-        const totalAmount = subtotal + taxAmount;
-        
-        await updateDoc(doc(firestore, 'bills', billId), {
-          checkOut: newCheckOut,
-          numberOfNights: totalNights,
-          roomCharges,
-          taxAmount,
-          subtotal,
-          totalAmount,
-        });
-      }
-      
+      // Booking and its draft bill (if any) are recalculated together on the server.
+      await admin.extendStay(booking.id, newCheckOut);
+
       toast({ title: 'Stay Extended', description: `Check-out updated to ${format(parseISO(newCheckOut), 'dd MMM yyyy')}.` });
       onOpenChange(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not extend stay.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Could not extend stay.') });
     } finally {
       setIsSubmitting(false);
     }
@@ -472,8 +414,9 @@ function ExtendStayDialog({
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
+const createdMs = (b: Booking) => (b.createdAt ? new Date(b.createdAt).getTime() || 0 : 0);
+
 export default function BookingsPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<TabValue>('all');
   const [search, setSearch] = useState('');
@@ -490,17 +433,8 @@ export default function BookingsPage() {
   const [checkOutDone, setCheckOutDone] = useState<BookingWithId | null>(null);
   const [extendBooking, setExtendBooking] = useState<BookingWithId | null>(null);
 
-  const bookingsQuery = useMemoFirebase(
-    () => firestore ? query(collection(firestore, 'bookings'), orderBy('createdAt', 'desc')) : null,
-    [firestore]
-  );
-  const { data: bookings, isLoading: bookingsLoading } = useCollection<Booking>(bookingsQuery);
-
-  const roomsQuery = useMemoFirebase(
-    () => (firestore ? collection(firestore, 'rooms') : null),
-    [firestore]
-  );
-  const { data: rooms } = useCollection<Room>(roomsQuery);
+  const { data: bookings, isLoading: bookingsLoading } = useAdminCollection<Booking>('bookings', { sort: 'createdAt', dir: 'desc' });
+  const { data: rooms } = useAdminCollection<Room>('rooms');
 
   const availableRooms = useMemo(
     () => (rooms?.filter(r => r.status === 'available') as RoomWithId[]) ?? [],
@@ -549,11 +483,11 @@ export default function BookingsPage() {
       switch (sortBy) {
         case 'checkin_asc':  return a.checkIn.localeCompare(b.checkIn);
         case 'checkin_desc': return b.checkIn.localeCompare(a.checkIn);
-        case 'created_asc':  return (a.createdAt as any)?.seconds - (b.createdAt as any)?.seconds || 0;
+        case 'created_asc':  return createdMs(a) - createdMs(b);
         case 'name_asc':     return a.guestName.localeCompare(b.guestName);
         case 'nights_desc':  return b.numberOfNights - a.numberOfNights;
         case 'price_desc':   return (b.totalPrice ?? 0) - (a.totalPrice ?? 0);
-        default:             return ((b.createdAt as any)?.seconds ?? 0) - ((a.createdAt as any)?.seconds ?? 0);
+        default:             return createdMs(b) - createdMs(a);
       }
     });
 
@@ -567,57 +501,10 @@ export default function BookingsPage() {
   };
 
   const handleCheckInConfirm = async (booking: BookingWithId, room: RoomWithId, paymentType: 'advance' | 'paylater', advanceAmount?: number) => {
-    if (!firestore) return;
     setLoadingId(booking.id);
     try {
-      // First: Update booking and room status in transaction
-      await runTransaction(firestore, async tx => {
-        tx.update(doc(firestore, 'bookings', booking.id), {
-          status: 'checked_in',
-          roomId: room.id,
-          roomNumber: room.roomNumber,
-          paymentType,
-          advancePaid: paymentType === 'advance' && advanceAmount ? advanceAmount : 0,
-        });
-        tx.update(doc(firestore, 'rooms', room.id), {
-          status: 'occupied',
-          currentBookingId: booking.id,
-        });
-      });
-
-      // Second: Create draft bill if advance payment collected (outside transaction)
-      if (paymentType === 'advance' && advanceAmount && advanceAmount > 0) {
-        const { roomCategories } = await import('@/lib/mock-data');
-        const category = roomCategories.find(c => c.id === room.categoryId);
-        const roomCharges = category ? booking.numberOfNights * category.basePrice : 0;
-
-        const taxRate = 12;
-        const subtotal = roomCharges;
-        const taxAmount = Math.round((subtotal * taxRate) / 100);
-        const totalAmount = subtotal + taxAmount;
-
-        const billData = {
-          bookingId: booking.id,
-          guestId: booking.guestId || '',
-          guestName: booking.guestName,
-          roomNumber: room.roomNumber,
-          checkIn: booking.checkIn,
-          checkOut: booking.checkOut,
-          numberOfNights: booking.numberOfNights,
-          roomCharges,
-          taxRate,
-          taxAmount,
-          subtotal,
-          totalAmount,
-          paymentStatus: 'partial' as const,
-          paidAmount: advanceAmount,
-          advancePaid: advanceAmount,
-          isFinal: false,
-          generatedAt: serverTimestamp(),
-        };
-
-        await addDoc(collection(firestore, 'bills'), billData);
-      }
+      // Booking, room and the draft bill (when an advance was collected) are saved together on the server.
+      await admin.checkIn({ bookingId: booking.id, roomId: room.id, paymentType, advanceAmount });
 
       toast({
         title: 'Checked In',
@@ -626,8 +513,8 @@ export default function BookingsPage() {
           : `${booking.guestName} → Room ${room.roomNumber}. Payment: Pay at Checkout.`
       });
       setCheckInBooking(null);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Check-in failed. Try again.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Check-in failed. Try again.') });
     } finally {
       setLoadingId(null);
     }
@@ -635,82 +522,43 @@ export default function BookingsPage() {
 
   // P1.2 — increment guest totalStays on check-out
   const handleCheckOut = async (booking: BookingWithId) => {
-    if (!firestore) return;
     setLoadingId(booking.id);
     try {
-      await runTransaction(firestore, async tx => {
-        // All reads MUST come before any writes in a Firestore transaction
-        let currentTotalStays: number | null = null;
-        const guestRef = booking.guestId ? doc(firestore, 'guests', booking.guestId) : null;
-        if (guestRef) {
-          const guestSnap = await tx.get(guestRef);
-          if (guestSnap.exists()) {
-            currentTotalStays = guestSnap.data().totalStays ?? 0;
-          }
-        }
+      const { hasDraftBill } = await admin.checkOut(booking.id);
 
-        // Writes after all reads
-        tx.update(doc(firestore, 'bookings', booking.id), { status: 'checked_out' });
-        if (booking.roomId) {
-          tx.update(doc(firestore, 'rooms', booking.roomId), {
-            status: 'dirty',
-            housekeepingStatus: 'dirty',
-            currentBookingId: null,
-          });
-        }
-        if (guestRef && currentTotalStays !== null) {
-          tx.update(guestRef, { totalStays: currentTotalStays + 1 });
-        }
-      });
-      
-      // Check if a draft bill exists for this booking
-      const billQuery = query(collection(firestore, 'bills'), 
-        where('bookingId', '==', booking.id),
-        where('isFinal', '==', false)
-      );
-      const billSnap = await getDocs(billQuery);
-      
-      if (!billSnap.empty) {
+      if (hasDraftBill) {
         // Draft bill exists - redirect to bills page to finalize
         window.location.href = `/admin/bills?bookingId=${booking.id}`;
       } else {
         // No draft bill - show dialog to generate one
         setCheckOutDone(booking);
       }
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Check-out failed. Try again.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Check-out failed. Try again.') });
     } finally {
       setLoadingId(null);
     }
   };
 
   const handleNoShow = async (booking: BookingWithId) => {
-    if (!firestore) return;
     setLoadingId(booking.id);
     try {
-      await updateDoc(doc(firestore, 'bookings', booking.id), { status: 'no_show' });
+      await admin.update('bookings', booking.id, { status: 'no_show' });
       toast({ title: 'Marked No-Show', description: `${booking.guestName} did not arrive.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to update booking.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to update booking.') });
     } finally {
       setLoadingId(null);
     }
   };
 
   const handleCancel = async (booking: BookingWithId) => {
-    if (!firestore) return;
     setLoadingId(booking.id);
     try {
-      await updateDoc(doc(firestore, 'bookings', booking.id), { status: 'cancelled' });
-      if (booking.roomId) {
-        await updateDoc(doc(firestore, 'rooms', booking.roomId), {
-          status: 'available',
-          currentBookingId: null,
-        });
-      }
+      await admin.cancelBooking(booking.id);
       toast({ title: 'Booking Cancelled', description: `Booking for ${booking.guestName} cancelled.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Cancellation failed.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Cancellation failed.') });
     } finally {
       setLoadingId(null);
     }

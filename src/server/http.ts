@@ -27,6 +27,10 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
           { status: 400 }
         );
       }
+      // Postgres constraint errors (Drizzle wraps the driver error in `cause`).
+      const pg = ((err as { cause?: { code?: string } }).cause ?? err) as { code?: string };
+      if (pg.code === '23505') return conflict('That already exists (duplicate value).');
+      if (pg.code === '23503') return conflict('This is still in use by other records, so it cannot be changed or removed.');
       console.error('[api] unexpected error:', err);
       return NextResponse.json({ error: 'Something went wrong. Please try again.' }, { status: 500 });
     }

@@ -3,16 +3,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { usePagination } from '@/hooks/use-pagination';
 import { TablePagination } from '@/components/admin/table-pagination';
-import {
-  collection,
-  query,
-  orderBy,
-  doc,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
 import { format, parseISO } from 'date-fns';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -35,7 +25,8 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 
-import { useFirestore, useCollection, useMemoFirebase, useDoc } from '@/firebase';
+import { admin, useAdminCollection, useAdminDoc } from '@/lib/admin-api';
+import { errorMessage } from '@/lib/api-client';
 import type { Bill, Booking, HotelSetting } from '@/lib/types';
 import { roomCategories } from '@/lib/mock-data';
 import { toDate } from '@/lib/utils';
@@ -269,7 +260,6 @@ function GenerateBillDialog({
   initialBookingId?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const firestore = useFirestore();
   const { user } = useAdmin();
   const { toast } = useToast();
 
@@ -330,9 +320,9 @@ function GenerateBillDialog({
   const totalAmount = subtotal + serviceChargeAmount + taxAmount;
 
   const onSubmit = async (data: GenerateBillData) => {
-    if (!firestore || !selectedBooking) return;
+    if (!selectedBooking) return;
 
-    const bill: Omit<Bill, 'id'> = {
+    const bill = {
       bookingId: selectedBooking.id!,
       guestId: selectedBooking.guestId ?? '',
       guestName: selectedBooking.guestName,
@@ -344,10 +334,9 @@ function GenerateBillDialog({
       taxAmount,
       subtotal,
       totalAmount,
-      paymentStatus: 'unpaid',
-      generatedAt: serverTimestamp() as any,
+      paymentStatus: 'unpaid' as const,
       generatedBy: user?.name ?? 'Admin',
-      // Omit optional fields entirely instead of setting to undefined (Firestore throws on undefined)
+      // Optional fields are left out entirely when not used.
       ...(serviceChargeRate > 0 ? { serviceChargeRate, serviceChargeAmount } : {}),
       ...(selectedBooking.roomNumber ? { roomNumber: selectedBooking.roomNumber } : {}),
       ...(data.extraCharges.length > 0 ? { extraCharges: data.extraCharges } : {}),
@@ -359,13 +348,13 @@ function GenerateBillDialog({
     };
 
     try {
-      await addDoc(collection(firestore, 'bills'), bill);
+      await admin.create('bills', bill);
       toast({ title: 'Bill Generated', description: `Bill for ${selectedBooking.guestName} created.` });
       form.reset();
       setOpen(false);
       onCreated();
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to generate bill.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to generate bill.') });
     }
   };
 
@@ -799,7 +788,6 @@ function MarkPaymentDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const form = useForm<PaymentData>({
@@ -818,9 +806,9 @@ function MarkPaymentDialog({
   }, [open, bill]);
 
   const onSubmit = async (data: PaymentData) => {
-    if (!firestore || !bill) return;
+    if (!bill) return;
     try {
-      await updateDoc(doc(firestore, 'bills', bill.id), {
+      await admin.update('bills', bill.id, {
         paymentStatus: data.paymentStatus,
         paymentMethod: data.paymentMethod,
         ...(data.paymentStatus === 'partial' ? { paidAmount: data.paidAmount } : { paidAmount: bill.totalAmount }),
@@ -935,7 +923,6 @@ function EditDraftBillDialog({
   onOpenChange: (v: boolean) => void;
   onUpdated: () => void;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const booking = bookings.find(b => b.id === bill?.bookingId);
@@ -994,12 +981,12 @@ function EditDraftBillDialog({
   const balanceDue = Math.max(0, totalAmount - advancePaid);
 
   const onSubmit = async () => {
-    if (!firestore || !bill) return;
+    if (!bill) return;
     try {
-      await updateDoc(doc(firestore, 'bills', bill.id), {
+      await admin.update('bills', bill.id, {
         extraCharges: watchedExtra.filter(e => e.name && e.amount > 0),
-        discountType: watchedDiscountType !== 'none' ? watchedDiscountType : undefined,
-        discountValue: watchedDiscountType !== 'none' ? watchedDiscountValue : undefined,
+        discountType: watchedDiscountType !== 'none' ? watchedDiscountType : null,
+        discountValue: watchedDiscountType !== 'none' ? watchedDiscountValue : null,
         discountAmount: discountAmount,
         subtotal,
         taxAmount,
@@ -1015,16 +1002,16 @@ function EditDraftBillDialog({
   };
 
   const onFinalize = async (paymentStatus: 'paid' | 'partial', paymentMethod: string, paidAmount: number) => {
-    if (!firestore || !bill) return;
+    if (!bill) return;
     try {
       // Calculate total amount paid (advance + final payment)
       const finalPaymentAmount = paymentStatus === 'paid' ? totalAmount : paidAmount;
       const totalPaidAmount = advancePaid + finalPaymentAmount;
 
-      await updateDoc(doc(firestore, 'bills', bill.id), {
+      await admin.update('bills', bill.id, {
         extraCharges: watchedExtra.filter(e => e.name && e.amount > 0),
-        discountType: watchedDiscountType !== 'none' ? watchedDiscountType : undefined,
-        discountValue: watchedDiscountType !== 'none' ? watchedDiscountValue : undefined,
+        discountType: watchedDiscountType !== 'none' ? watchedDiscountType : null,
+        discountValue: watchedDiscountType !== 'none' ? watchedDiscountValue : null,
         discountAmount: discountAmount,
         subtotal,
         taxAmount,
@@ -1035,7 +1022,7 @@ function EditDraftBillDialog({
         paymentMethod,
         paidAmount: totalPaidAmount,
         finalPaymentAmount: finalPaymentAmount,
-        checkoutPaidAt: serverTimestamp(),
+        checkoutPaidAt: new Date().toISOString(),
       });
       toast({ title: 'Bill Finalized', description: 'Bill has been finalized and marked as paid.' });
       onOpenChange(false);
@@ -1353,7 +1340,6 @@ function FinalizeBillDialog({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function BillsPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<Bill['paymentStatus'] | 'all'>('all');
@@ -1381,23 +1367,9 @@ export default function BillsPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [, setRefresh] = useState(0);
 
-  const billsQuery = useMemoFirebase(
-    () => firestore ? query(collection(firestore, 'bills'), orderBy('generatedAt', 'desc')) : null,
-    [firestore]
-  );
-  const { data: bills, isLoading: billsLoading } = useCollection<Bill>(billsQuery);
-
-  const bookingsQuery = useMemoFirebase(
-    () => firestore ? query(collection(firestore, 'bookings'), orderBy('checkIn', 'desc')) : null,
-    [firestore]
-  );
-  const { data: bookings } = useCollection<Booking>(bookingsQuery);
-
-  const settingsRef = useMemoFirebase(
-    () => firestore ? doc(firestore, 'settings', 'main') : null,
-    [firestore]
-  );
-  const { data: settings } = useDoc<HotelSetting>(settingsRef);
+  const { data: bills, isLoading: billsLoading } = useAdminCollection<Bill>('bills', { sort: 'generatedAt', dir: 'desc' });
+  const { data: bookings } = useAdminCollection<Booking>('bookings', { sort: 'checkIn', dir: 'desc' });
+  const { data: settings } = useAdminDoc<HotelSetting>('settings', 'main', 60_000);
   const taxRate = settings?.taxRate ?? 12;
   const serviceChargeRate = settings?.serviceChargeRate ?? 0;
   const hotelName = settings?.hotelName ?? 'Hotel Shanti Palace';
@@ -1461,9 +1433,9 @@ export default function BillsPage() {
   const clearSelection = () => setSelectedIds(new Set());
 
   const handleVoidConfirm = async () => {
-    if (!firestore || !voidBill) return;
+    if (!voidBill) return;
     try {
-      await updateDoc(doc(firestore, 'bills', voidBill.id), { paymentStatus: 'void' });
+      await admin.update('bills', voidBill.id, { paymentStatus: 'void' });
       toast({ title: 'Bill Voided', description: `Bill for ${voidBill.guestName} has been voided.` });
     } catch {
       toast({ variant: 'destructive', title: 'Error', description: 'Failed to void bill.' });
@@ -1473,9 +1445,9 @@ export default function BillsPage() {
   };
 
   const handleDeleteConfirm = async () => {
-    if (!firestore || !deleteBill) return;
+    if (!deleteBill) return;
     try {
-      await deleteDoc(doc(firestore, 'bills', deleteBill.id));
+      await admin.remove('bills', deleteBill.id);
       setSelectedIds(prev => { const next = new Set(prev); next.delete(deleteBill.id); return next; });
       toast({ title: 'Bill Deleted', description: `Bill for ${deleteBill.guestName} deleted.` });
     } catch {

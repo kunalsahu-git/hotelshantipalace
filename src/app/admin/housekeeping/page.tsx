@@ -1,8 +1,7 @@
 'use client';
 
-import { collection, doc, updateDoc } from 'firebase/firestore';
 import { format } from 'date-fns';
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
 import type { Room, Booking } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -55,17 +54,16 @@ const roomStatusColors: Record<Room['status'], string> = {
 };
 
 function RoomCard({ room, urgent }: { room: Room & { id: string }; urgent?: boolean }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [isUpdating, setIsUpdating] = useState(false);
   const config = statusConfig[room.housekeepingStatus];
   const Icon = config.icon;
 
   const handleAdvance = async () => {
-    if (!firestore || !config.next) return;
+    if (!config.next) return;
     setIsUpdating(true);
     try {
-      await updateDoc(doc(firestore, 'rooms', room.id), {
+      await admin.update('rooms', room.id, {
         housekeepingStatus: config.next,
         // Only restore status to 'available' when finishing a clean cycle on a dirty room.
         // Don't override if room is occupied, reserved, or in maintenance.
@@ -119,20 +117,13 @@ function RoomCard({ room, urgent }: { room: Room & { id: string }; urgent?: bool
 }
 
 export default function HousekeepingPage() {
-  const firestore = useFirestore();
   const [filter, setFilter] = useState<HKStatus | 'all'>('all');
 
-  const roomsQuery = useMemoFirebase(
-    () => firestore ? collection(firestore, 'rooms') : null,
-    [firestore]
-  );
-  const { data: rooms, isLoading } = useCollection<Room>(roomsQuery);
-
-  const bookingsQuery = useMemoFirebase(
-    () => firestore ? collection(firestore, 'bookings') : null,
-    [firestore]
-  );
-  const { data: bookings } = useCollection<Booking>(bookingsQuery);
+  const { data: rooms, isLoading } = useAdminCollection<Room>('rooms');
+  // Only today's arrivals matter here, so don't pull the whole booking history.
+  const { data: bookings } = useAdminCollection<Booking>('bookings', {
+    where: { checkIn: format(new Date(), 'yyyy-MM-dd'), status: 'reserved' },
+  });
 
   // Set of room IDs that have a guest arriving today and are not yet inspected
   const urgentRoomIds = useMemo(() => {

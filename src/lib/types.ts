@@ -1,6 +1,5 @@
-import type { Timestamp } from 'firebase/firestore';
-
-type FirestoreTimestamp = Timestamp | string | null;
+/** Timestamps arrive from the API as ISO strings. */
+type FirestoreTimestamp = string | null;
 
 export type StaffRole = 'admin';
 

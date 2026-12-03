@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import { collection, query, orderBy, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { format } from 'date-fns';
 import { MessageSquare, Trash2, Eye, CheckCheck, MailOpen, CalendarDays, CalendarPlus } from 'lucide-react';
 import { NewBookingDialog } from '@/components/admin/new-booking-dialog';
@@ -12,7 +11,7 @@ import {
 import { usePagination } from '@/hooks/use-pagination';
 import { TablePagination } from '@/components/admin/table-pagination';
 
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
 import { toDate } from '@/lib/utils';
 import type { Enquiry } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
@@ -47,7 +46,6 @@ function StatusBadge({ status }: { status: Enquiry['status'] }) {
 }
 
 export default function EnquiriesPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [selected, setSelected] = useState<EnquiryWithId | null>(null);
   const [convertEnquiry, setConvertEnquiry] = useState<EnquiryWithId | null>(null);
@@ -55,34 +53,35 @@ export default function EnquiriesPage() {
   const [statusFilter, setStatusFilter] = useState<Enquiry['status'] | 'all'>('all');
   const [dateFrom, setDateFrom] = useState('');
 
-  const enquiriesQuery = useMemoFirebase(
-    () =>
-      firestore
-        ? query(collection(firestore, 'enquiries'), orderBy('submittedAt', 'desc'))
-        : null,
-    [firestore]
-  );
-  const { data: enquiries, isLoading } = useCollection<Enquiry>(enquiriesQuery);
+  const { data: enquiries, isLoading } = useAdminCollection<Enquiry>('enquiries', { sort: 'submittedAt', dir: 'desc' });
+
+  const failed = () => toast({ variant: 'destructive', title: 'Update failed', description: 'Please try again.' });
 
   const handleOpen = async (enquiry: EnquiryWithId) => {
     setSelected(enquiry);
-    if (enquiry.status === 'new' && firestore) {
-      await updateDoc(doc(firestore, 'enquiries', enquiry.id), { status: 'read' });
+    if (enquiry.status === 'new') {
+      await admin.update('enquiries', enquiry.id, { status: 'read' }).catch(failed);
     }
   };
 
   const handleMarkResponded = async (id: string) => {
-    if (!firestore) return;
-    await updateDoc(doc(firestore, 'enquiries', id), { status: 'responded' });
-    toast({ title: 'Marked as Responded' });
-    setSelected(null);
+    try {
+      await admin.update('enquiries', id, { status: 'responded' });
+      toast({ title: 'Marked as Responded' });
+      setSelected(null);
+    } catch {
+      failed();
+    }
   };
 
   const handleDelete = async (id: string) => {
-    if (!firestore) return;
-    await deleteDoc(doc(firestore, 'enquiries', id));
-    toast({ title: 'Enquiry Deleted' });
-    setSelected(null);
+    try {
+      await admin.remove('enquiries', id);
+      toast({ title: 'Enquiry Deleted' });
+      setSelected(null);
+    } catch {
+      failed();
+    }
   };
 
   const filteredEnquiries = useMemo(() => {

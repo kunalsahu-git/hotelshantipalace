@@ -1,13 +1,12 @@
 'use client';
 
 import { useEffect } from 'react';
-import { doc, setDoc } from 'firebase/firestore';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { Save } from 'lucide-react';
 
-import { useFirestore, useDoc, useMemoFirebase } from '@/firebase';
+import { admin, useAdminDoc } from '@/lib/admin-api';
 import type { HotelSetting } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,14 +33,9 @@ type SettingsFormData = z.infer<typeof SettingsSchema>;
 const SETTINGS_DOC_ID = 'main';
 
 export default function SettingsPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
-
-  const settingsRef = useMemoFirebase(
-    () => firestore ? doc(firestore, 'settings', SETTINGS_DOC_ID) : null,
-    [firestore]
-  );
-  const { data: settings, isLoading } = useDoc<HotelSetting>(settingsRef);
+  // The form is edited locally, so don't let background polling reset it mid-edit.
+  const { data: settings, isLoading } = useAdminDoc<HotelSetting>('settings', SETTINGS_DOC_ID, 0);
 
   const form = useForm<SettingsFormData>({
     resolver: zodResolver(SettingsSchema),
@@ -74,9 +68,8 @@ export default function SettingsPage() {
   }, [settings, form]);
 
   const onSubmit = async (data: SettingsFormData) => {
-    if (!firestore) return;
     try {
-      await setDoc(doc(firestore, 'settings', SETTINGS_DOC_ID), data, { merge: true });
+      await admin.update('settings', SETTINGS_DOC_ID, data);
       toast({ title: 'Settings Saved', description: 'Hotel configuration has been updated.' });
     } catch {
       toast({ variant: 'destructive', title: 'Error', description: 'Failed to save settings.' });

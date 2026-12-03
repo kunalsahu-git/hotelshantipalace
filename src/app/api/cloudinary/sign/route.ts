@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth-server';
 import { signIdUpload } from '@/server/cloudinary';
 
 /**
  * Legacy signer used by the admin check-in wizard (guestId supplied by the caller).
- * TODO(phase 3): require an admin session here once the admin panel uses Better Auth.
+ * Requires an admin session.
  * The public QR check-in page uses /api/checkin/[bookingId]/sign instead.
  */
 export async function POST(req: NextRequest) {
+  try {
+    await requireAdmin();
+  } catch (res) {
+    if (res instanceof Response) return res;
+    throw res;
+  }
   const body = await req.json().catch(() => ({}));
   const { guestId, side, guestIndex } = body as { guestId?: string; side?: string; guestIndex?: number };
 

@@ -1,25 +1,13 @@
 'use client';
 
 import { useMemo } from 'react';
-import { collection } from 'firebase/firestore';
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { roomCategories as mockRoomCategories } from '@/lib/mock-data';
+import { useAdminCollection } from '@/lib/admin-api';
+import { roomCategories as builtInCategories } from '@/lib/mock-data';
 import type { RoomCategory } from '@/lib/types';
 
+/** Admin view of room categories: the database rows, or the built-in set until any are saved. */
 export function useRoomCategories(): { categories: RoomCategory[]; isLoading: boolean } {
-  const firestore = useFirestore();
-
-  const query = useMemoFirebase(
-    () => (firestore ? collection(firestore, 'roomCategories') : null),
-    [firestore]
-  );
-
-  const { data, isLoading } = useCollection<RoomCategory>(query);
-
-  const categories = useMemo(() => {
-    if (data && data.length > 0) return data as RoomCategory[];
-    return mockRoomCategories;
-  }, [data]);
-
+  const { data, isLoading } = useAdminCollection<RoomCategory>('roomCategories', { refreshMs: 60_000 });
+  const categories = useMemo(() => (data && data.length > 0 ? data : builtInCategories), [data]);
   return { categories, isLoading };
 }
