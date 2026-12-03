@@ -1,52 +1,32 @@
-'use client';
-
-import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 interface AnimateInProps {
   children: React.ReactNode;
   className?: string;
+  /** Staggers the reveal slightly (ms-style value, e.g. index * 100). */
   delay?: number;
   animation?: 'fade-up' | 'fade-in' | 'scale-in' | 'slide-in-left';
-  threshold?: number;
   as?: React.ElementType;
 }
 
+/**
+ * Scroll-reveal that runs entirely in CSS (`animation-timeline: view()`, see globals.css).
+ * No client JS, no IntersectionObserver, and nothing is hidden before hydration —
+ * browsers without scroll-driven animation support simply show the content.
+ */
 export function AnimateIn({
   children,
   className,
   delay = 0,
   animation = 'fade-up',
-  threshold = 0.1,
   as: Tag = 'div',
 }: AnimateInProps) {
-  const ref = useRef<HTMLElement>(null);
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setVisible(true);
-          observer.disconnect();
-        }
-      },
-      { threshold }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [threshold]);
-
+  const start = Math.min(Math.round(delay / 10), 30);
   return (
     <Tag
-      ref={ref as any}
-      className={cn(
-        visible ? `animate-${animation}` : 'opacity-0',
-        className
-      )}
-      style={visible && delay ? { animationDelay: `${delay}ms` } : undefined}
+      className={cn('scroll-reveal', className)}
+      data-reveal={animation}
+      style={delay ? ({ '--reveal-start': `${start}%` } as React.CSSProperties) : undefined}
     >
       {children}
     </Tag>

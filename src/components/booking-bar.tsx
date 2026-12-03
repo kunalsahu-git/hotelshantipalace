@@ -65,7 +65,7 @@ export function BookingBar() {
                 mode="single"
                 selected={checkInDate}
                 onSelect={setCheckInDate}
-                initialFocus
+                autoFocus
                 disabled={(date) => date < new Date(new Date().setHours(0, 0, 0, 0))}
               />
             </PopoverContent>
@@ -96,7 +96,7 @@ export function BookingBar() {
                 disabled={(date) =>
                   date < (checkInDate || new Date(new Date().setHours(0, 0, 0, 0)))
                 }
-                initialFocus
+                autoFocus
               />
             </PopoverContent>
           </Popover>

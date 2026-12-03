@@ -37,7 +37,7 @@ export default function AboutPage() {
   return (
     <div className="bg-background">
       {/* Hero Section */}
-      <section className="relative h-[50vh] w-full flex items-center justify-center text-white">
+      <section className="relative h-[50svh] w-full flex items-center justify-center text-white">
         {heroImage && (
           <Image
             src={heroImage.imageUrl}

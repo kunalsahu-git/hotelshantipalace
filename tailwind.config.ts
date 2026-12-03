@@ -17,8 +17,8 @@ export default {
     },
     extend: {
       fontFamily: {
-        body: ['"DM Sans"', 'sans-serif'],
-        headline: ['"Fraunces"', 'serif'],
+        body: ['var(--font-dm-sans)', 'system-ui', 'sans-serif'],
+        headline: ['var(--font-fraunces)', 'Georgia', 'serif'],
         code: ['monospace'],
       },
       colors: {
