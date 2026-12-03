@@ -1,7 +1,8 @@
 import { config } from 'dotenv';
 import { defineConfig } from 'drizzle-kit';
 
-config({ path: '.env.local' });
+// ENV_FILE=.env.neon npm run db:migrate  targets another database without touching .env.local
+config({ path: process.env.ENV_FILE ?? '.env.local' });
 
 export default defineConfig({
   dialect: 'postgresql',

@@ -51,7 +51,9 @@ Booking and bill history is private guest data: keep `firestore-export/` out of 
 
 ## Going live
 
-1. **Database (free): [Neon](https://neon.tech).** Create a project, copy the **pooled** connection string (host contains `-pooler`), and use it as `DATABASE_URL` with `?sslmode=require`. Run `npm run db:migrate` against it once (temporarily set `DATABASE_URL` in `.env.local`, or export it in your shell).
+To run any one-off command (`db:migrate`, `db:seed`, `admin:create`, `migrate:firestore`) against production instead of local, copy `.env.local` to `.env.neon` (git-ignored), put the production `DATABASE_URL` in it, and prefix the command: `ENV_FILE=.env.neon npm run db:migrate`.
+
+1. **Database (free): [Neon](https://neon.tech).** Create a project, copy the **pooled** connection string (host contains `-pooler`), and use it as `DATABASE_URL` with `?sslmode=require`. For one-off commands like `db:migrate`, Neon recommends the **direct** (non-pooler) connection string; use the pooled one for the running app. Run `ENV_FILE=.env.neon npm run db:migrate` once.
 2. **Set the environment variables** on your host: `DATABASE_URL`, `BETTER_AUTH_SECRET` (a new random value), `BETTER_AUTH_URL` (the public https URL), and the three `CLOUDINARY_*` values.
 3. Run the migration script and `npm run admin:create` against the production database.
 4. Deploy. Any host that runs Node works, since the only external dependencies are Postgres and Cloudinary. Check the host's current free-tier terms: some free plans (for example Vercel Hobby) are for non-commercial use only, and Firebase App Hosting needs a billing account.
