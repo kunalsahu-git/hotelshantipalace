@@ -1,23 +1,13 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
-import {
-  collection,
-  query,
-  orderBy,
-  doc,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
 import { format } from 'date-fns';
 import { Plus, Pencil, Trash2, Users, Search } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
 import { toDate } from '@/lib/utils';
 import type { Guest } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
@@ -69,7 +59,6 @@ function GuestFormDialog({
   onOpenChange: (v: boolean) => void;
   existing?: GuestWithId | null;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const form = useForm<GuestFormData>({
@@ -98,17 +87,15 @@ function GuestFormDialog({
   };
 
   const onSubmit = async (data: GuestFormData) => {
-    if (!firestore) return;
     try {
       if (existing) {
-        await updateDoc(doc(firestore, 'guests', existing.id), { ...data });
+        await admin.update('guests', existing.id, { ...data });
         toast({ title: 'Guest Updated', description: `${data.name}'s profile has been updated.` });
       } else {
-        await addDoc(collection(firestore, 'guests'), {
+        await admin.create('guests', {
           ...data,
           totalStays: 0,
           source: 'walkin',
-          createdAt: serverTimestamp(),
         });
         toast({ title: 'Guest Added', description: `${data.name} has been added to the directory.` });
       }
@@ -231,18 +218,13 @@ function GuestFormDialog({
 }
 
 export default function GuestsPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingGuest, setEditingGuest] = useState<GuestWithId | null>(null);
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'website' | 'walkin'>('all');
 
-  const guestsQuery = useMemoFirebase(
-    () => firestore ? query(collection(firestore, 'guests'), orderBy('createdAt', 'desc')) : null,
-    [firestore]
-  );
-  const { data: guests, isLoading } = useCollection<Guest>(guestsQuery);
+  const { data: guests, isLoading } = useAdminCollection<Guest>('guests', { sort: 'createdAt', dir: 'desc' });
 
   const filteredGuests = useMemo(() => {
     let result = (guests ?? []) as GuestWithId[];
@@ -271,9 +253,12 @@ export default function GuestsPage() {
   };
 
   const handleDelete = async (id: string, name: string) => {
-    if (!firestore) return;
-    await deleteDoc(doc(firestore, 'guests', id));
-    toast({ title: 'Guest Removed', description: `${name} has been removed from the directory.` });
+    try {
+      await admin.remove('guests', id);
+      toast({ title: 'Guest Removed', description: `${name} has been removed from the directory.` });
+    } catch {
+      toast({ variant: 'destructive', title: 'Error', description: 'Failed to remove guest.' });
+    }
   };
 
   return (

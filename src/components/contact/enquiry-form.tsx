@@ -1,9 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -17,14 +16,14 @@ import {
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { EnquiryFormSchema, type EnquiryFormData } from '@/lib/schemas';
-import { useFirestore, errorEmitter, FirestorePermissionError } from '@/firebase';
+import { errorMessage, postJson } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import { Send } from 'lucide-react';
 
 export function EnquiryForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const firestore = useFirestore();
   const { toast } = useToast();
+  const honeypot = useRef<HTMLInputElement>(null);
 
   const form = useForm<EnquiryFormData>({
     resolver: zodResolver(EnquiryFormSchema),
@@ -37,48 +36,38 @@ export function EnquiryForm() {
   });
 
   const onSubmit = async (data: EnquiryFormData) => {
-    if (!firestore) {
+    setIsSubmitting(true);
+    try {
+      await postJson('/api/enquiries', { ...data, website: honeypot.current?.value ?? '' });
+      toast({
+        title: 'Enquiry Sent!',
+        description: "Thank you for your message. We'll get back to you shortly.",
+      });
+      form.reset();
+    } catch (err) {
       toast({
         variant: 'destructive',
-        title: 'Database Error',
-        description: 'Could not connect to the database. Please try again later.',
+        title: 'Could not send your enquiry',
+        description: errorMessage(err, 'Something went wrong. Please try again, or call us directly.'),
       });
-      return;
+    } finally {
+      setIsSubmitting(false);
     }
-    setIsSubmitting(true);
-
-    const enquiriesCollection = collection(firestore, 'enquiries');
-
-    const payload = {
-      ...data,
-      status: 'new',
-      submittedAt: serverTimestamp(),
-    }
-
-    addDoc(enquiriesCollection, payload)
-      .then(() => {
-        toast({
-          title: 'Enquiry Sent!',
-          description: "Thank you for your message. We'll get back to you shortly.",
-        });
-        form.reset();
-      })
-      .catch(async (serverError) => {
-        const permissionError = new FirestorePermissionError({
-            path: 'enquiries',
-            operation: 'create',
-            requestResourceData: payload,
-        });
-        errorEmitter.emit('permission-error', permissionError);
-      })
-      .finally(() => {
-        setIsSubmitting(false);
-      });
   };
 
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8 h-full flex flex-col">
+        {/* Spam trap: invisible to people, tempting to bots. */}
+        <input
+          ref={honeypot}
+          type="text"
+          name="website"
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          className="absolute -left-[9999px] h-0 w-0 opacity-0"
+        />
         <div>
           <h2 className="text-2xl font-bold">Send us a Message</h2>
           <p className="text-muted-foreground">Fill out the form and we&apos;ll be in touch.</p>

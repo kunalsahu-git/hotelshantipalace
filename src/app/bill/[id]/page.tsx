@@ -53,9 +53,10 @@ function formatRupees(amount: number) {
 export async function generateMetadata({
   params,
 }: {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }): Promise<Metadata> {
-  const meta = await fetchBillMeta(params.id);
+  const { id } = await params;
+  const meta = await fetchBillMeta(id);
 
   if (!meta) {
     return {
@@ -89,6 +90,7 @@ export async function generateMetadata({
   };
 }
 
-export default function BillPage({ params }: { params: { id: string } }) {
-  return <BillPageClient id={params.id} />;
+export default async function BillPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <BillPageClient id={id} />;
 }

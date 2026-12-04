@@ -1,17 +1,9 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
-import {
-  collection,
-  writeBatch,
-  doc,
-  updateDoc,
-  deleteDoc,
-  query,
-  where,
-} from 'firebase/firestore';
 import { format, parseISO } from 'date-fns';
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
+import { errorMessage } from '@/lib/api-client';
 import { type Room, type Booking } from '@/lib/types';
 import { useRoomCategories } from '@/hooks/use-room-categories';
 import { RoomFormSchema, type RoomFormData } from '@/lib/schemas';
@@ -103,7 +95,6 @@ function RoomFormDialog({
   onOpenChange: (v: boolean) => void;
   existing?: (Room & { id: string }) | null;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const { categories } = useRoomCategories();
 
@@ -126,20 +117,18 @@ function RoomFormDialog({
   }, [open, existing]);
 
   const onSubmit = async (data: RoomFormData) => {
-    if (!firestore) return;
     const cat = categories.find(c => c.id === data.categoryId);
     if (!cat) { toast({ variant: 'destructive', title: 'Invalid category.' }); return; }
 
     try {
       if (existing) {
-        await updateDoc(doc(firestore, 'rooms', existing.id), {
+        await admin.update('rooms', existing.id, {
           ...data,
           categoryName: cat.name,
         });
         toast({ title: 'Room Updated', description: `Room ${data.roomNumber} updated.` });
       } else {
-        const { addDoc } = await import('firebase/firestore');
-        await addDoc(collection(firestore, 'rooms'), {
+        await admin.create('rooms', {
           ...data,
           categoryName: cat.name,
           isActive: true,
@@ -148,8 +137,8 @@ function RoomFormDialog({
       }
       form.reset();
       onOpenChange(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not save room.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Could not save room.') });
     }
   };
 
@@ -248,7 +237,6 @@ function RoomFormDialog({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function AdminRoomsPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const { categories } = useRoomCategories();
   const [isSeeding, setIsSeeding] = useState(false);
@@ -259,17 +247,8 @@ export default function AdminRoomsPage() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [floorFilter, setFloorFilter] = useState('all');
 
-  const roomsQuery = useMemoFirebase(
-    () => (firestore ? collection(firestore, 'rooms') : null),
-    [firestore]
-  );
-  const { data: rooms, isLoading } = useCollection<Room>(roomsQuery);
-
-  const checkedInQuery = useMemoFirebase(
-    () => (firestore ? query(collection(firestore, 'bookings'), where('status', '==', 'checked_in')) : null),
-    [firestore]
-  );
-  const { data: checkedInBookings } = useCollection<Booking>(checkedInQuery);
+  const { data: rooms, isLoading } = useAdminCollection<Room>('rooms');
+  const { data: checkedInBookings } = useAdminCollection<Booking>('bookings', { where: { status: 'checked_in' } });
 
   // Map roomId → booking for quick lookup
   const occupiedMap = useMemo(() => {
@@ -295,17 +274,11 @@ export default function AdminRoomsPage() {
   const { page, setPage, pageSize, setPageSize, paginatedItems: pageRooms, totalItems, totalPages, showPagination } = usePagination(filteredRooms);
 
   const handleSeedData = async () => {
-    if (!firestore || categories.length === 0) return;
+    if (categories.length === 0) return;
     setIsSeeding(true);
     try {
-      const { addDoc: add } = await import('firebase/firestore');
-      const batch = writeBatch(firestore);
       const initialRooms = getInitialRooms(categories);
-      const roomsCol = collection(firestore, 'rooms');
-      initialRooms.forEach(r => {
-        batch.set(doc(roomsCol), r);
-      });
-      await batch.commit();
+      await admin.createMany('rooms', initialRooms);
       toast({ title: 'Rooms Seeded', description: `${initialRooms.length} rooms created.` });
     } catch {
       toast({ variant: 'destructive', title: 'Error', description: 'Could not seed rooms.' });
@@ -315,9 +288,8 @@ export default function AdminRoomsPage() {
   };
 
   const handleDelete = async (room: Room & { id: string }) => {
-    if (!firestore) return;
     try {
-      await deleteDoc(doc(firestore, 'rooms', room.id));
+      await admin.remove('rooms', room.id);
       toast({ title: 'Room Deleted', description: `Room ${room.roomNumber} removed.` });
     } catch {
       toast({ variant: 'destructive', title: 'Error', description: 'Could not delete room.' });
@@ -325,9 +297,8 @@ export default function AdminRoomsPage() {
   };
 
   const handleQuickStatus = async (room: Room & { id: string }, status: Room['status']) => {
-    if (!firestore) return;
     try {
-      await updateDoc(doc(firestore, 'rooms', room.id), { status });
+      await admin.update('rooms', room.id, { status });
       toast({ title: 'Status Updated', description: `Room ${room.roomNumber} → ${status}.` });
     } catch {
       toast({ variant: 'destructive', title: 'Error', description: 'Could not update status.' });

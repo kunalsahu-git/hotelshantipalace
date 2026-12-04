@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { collection, addDoc } from 'firebase/firestore';
 import {
   Dialog,
   DialogContent,
@@ -32,7 +31,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { useFirestore } from '@/firebase';
+import { admin } from '@/lib/admin-api';
 import { useToast } from '@/hooks/use-toast';
 import { RoomFormSchema, type RoomFormData } from '@/lib/schemas';
 import { roomCategories } from '@/lib/mock-data';
@@ -43,7 +42,6 @@ const housekeepingStatuses = ['clean', 'dirty', 'in_progress', 'inspected'];
 
 export function AddRoomForm() {
   const [open, setOpen] = useState(false);
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const form = useForm<RoomFormData>({
@@ -59,15 +57,6 @@ export function AddRoomForm() {
   });
 
   const onSubmit = async (data: RoomFormData) => {
-    if (!firestore) {
-      toast({
-        variant: 'destructive',
-        title: 'Error',
-        description: 'Could not connect to the database.',
-      });
-      return;
-    }
-
     const selectedCategory = roomCategories.find(c => c.id === data.categoryId);
     if (!selectedCategory) {
         toast({ variant: 'destructive', title: 'Invalid category selected.' });
@@ -75,7 +64,7 @@ export function AddRoomForm() {
     }
 
     try {
-      await addDoc(collection(firestore, 'rooms'), {
+      await admin.create('rooms', {
         ...data,
         categoryName: selectedCategory.name,
         isActive: true, // Default to active

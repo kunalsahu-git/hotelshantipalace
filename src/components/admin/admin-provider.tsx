@@ -1,11 +1,10 @@
 'use client';
 
-import { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { useUser } from '@/firebase';
+import { useSession } from '@/lib/auth-client';
 import type { User as StaffUser, StaffRole } from '@/lib/types';
 import { Skeleton } from '../ui/skeleton';
-import { isAuthorizedAdmin } from '@/lib/admin-config';
 
 interface AdminContextType {
   user: StaffUser | null;
@@ -20,66 +19,39 @@ const AdminContext = createContext<AdminContextType>({
 });
 
 export function AdminProvider({ children }: { children: React.ReactNode }) {
-  const { user, isUserLoading } = useUser();
+  const { data: session, isPending } = useSession();
   const router = useRouter();
   const pathname = usePathname();
-  
-  const [staffInfo, setStaffInfo] = useState<{ user: StaffUser | null; role: StaffRole | null }>({ user: null, role: null });
-  const [isStaffLoading, setIsStaffLoading] = useState(true);
+  const isLoginPage = pathname === '/admin/login';
 
-  useEffect(() => {
-    if (isUserLoading) {
-      // Keep loading true while the initial auth check is happening
-      setIsStaffLoading(true);
-      return;
-    }
-
-    const isLoginPage = pathname === '/admin/login';
-
-    if (!user) {
-      // Auth check is complete, but no user.
-      if (!isLoginPage) {
-        router.push('/admin/login');
-      }
-      setStaffInfo({ user: null, role: null });
-      setIsStaffLoading(false); // Auth is ready (no user)
-    } else {
-      // Auth check is complete, and we have a user.
-      // Check if user is authorized admin
-      const userEmail = user.email;
-      const isAuthorized = isAuthorizedAdmin(userEmail);
-
-      if (!isAuthorized) {
-        // User is authenticated but not authorized - redirect to home
-        router.push('/');
-        setStaffInfo({ user: null, role: null });
-        setIsStaffLoading(false);
-        return;
-      }
-
-      if (isLoginPage) {
-        router.push('/admin/dashboard');
-      }
-
-      const pseudoStaffUser: StaffUser = {
-        id: user.uid,
-        name: user.displayName || user.email?.split('@')[0] || 'Admin',
-        email: user.email || 'unknown',
+  // Sign-up is disabled on the server, so any signed-in account is a staff admin.
+  const staffInfo = useMemo<{ user: StaffUser | null; role: StaffRole | null }>(() => {
+    if (!session) return { user: null, role: null };
+    return {
+      user: {
+        id: session.user.id,
+        name: session.user.name || session.user.email.split('@')[0] || 'Admin',
+        email: session.user.email,
         role: 'admin',
         isActive: true,
-        createdAt: user.metadata.creationTime ?? null,
-      };
+        createdAt: new Date(session.user.createdAt).toISOString(),
+      },
+      role: 'admin',
+    };
+  }, [session]);
+  const isStaffLoading = isPending;
 
-      setStaffInfo({ user: pseudoStaffUser, role: 'admin' });
-      setIsStaffLoading(false); // Auth is ready (user found)
-    }
-  }, [user, isUserLoading, pathname, router]);
-  
+  useEffect(() => {
+    if (isPending) return;
+    if (!session && !isLoginPage) router.replace('/admin/login');
+    if (session && isLoginPage) router.replace('/admin/dashboard');
+  }, [session, isPending, isLoginPage, router]);
+
   const contextValue = useMemo(() => ({ ...staffInfo, isStaffLoading }), [staffInfo, isStaffLoading]);
 
   // Gate the rendering of the children until authentication state is fully resolved.
   // This prevents any child component from attempting to fetch data before auth is ready.
-  if (isStaffLoading && pathname !== '/admin/login') {
+  if ((isStaffLoading || !session) && !isLoginPage) {
      return (
       <div className="flex min-h-screen items-center justify-center bg-muted/40">
         <div className="p-8 w-full">

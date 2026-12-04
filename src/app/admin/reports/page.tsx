@@ -1,11 +1,10 @@
 'use client';
 
 import { useMemo } from 'react';
-import { collection, query, orderBy } from 'firebase/firestore';
 import { format, parseISO, subMonths, startOfMonth, endOfMonth } from 'date-fns';
 import { BarChart3, TrendingUp, IndianRupee, BedDouble, Users, Calendar, Star, LucideIcon } from 'lucide-react';
 
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { useAdminCollection } from '@/lib/admin-api';
 import type { Bill, Booking, Room } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -52,25 +51,9 @@ function StatCard({
 }
 
 export default function ReportsPage() {
-  const firestore = useFirestore();
-
-  const billsQuery = useMemoFirebase(
-    () => firestore ? query(collection(firestore, 'bills'), orderBy('generatedAt', 'desc')) : null,
-    [firestore]
-  );
-  const { data: bills, isLoading: billsLoading } = useCollection<Bill>(billsQuery);
-
-  const bookingsQuery = useMemoFirebase(
-    () => firestore ? collection(firestore, 'bookings') : null,
-    [firestore]
-  );
-  const { data: bookings, isLoading: bookingsLoading } = useCollection<Booking>(bookingsQuery);
-
-  const roomsQuery = useMemoFirebase(
-    () => firestore ? collection(firestore, 'rooms') : null,
-    [firestore]
-  );
-  const { data: rooms } = useCollection<Room>(roomsQuery);
+  const { data: bills, isLoading: billsLoading } = useAdminCollection<Bill>('bills', { sort: 'generatedAt', dir: 'desc' });
+  const { data: bookings, isLoading: bookingsLoading } = useAdminCollection<Booking>('bookings');
+  const { data: rooms } = useAdminCollection<Room>('rooms');
 
   const isLoading = billsLoading || bookingsLoading;
 

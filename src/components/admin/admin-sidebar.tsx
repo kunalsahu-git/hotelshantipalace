@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { signOut } from 'firebase/auth';
+import { signOut } from '@/lib/auth-client';
 import {
   LayoutDashboard,
   Calendar,
@@ -21,7 +21,6 @@ import {
   Menu,
 } from 'lucide-react';
 import { useAdmin } from './admin-provider';
-import { useAuth } from '@/firebase';
 import { Logo } from '../logo';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -45,10 +44,9 @@ const navLinks = [
 
 function NavItems({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
   const { user, role } = useAdmin();
-  const auth = useAuth();
-
   const handleLogout = async () => {
-    if (auth) await signOut(auth);
+    await signOut();
+    window.location.href = '/admin/login';
   };
 
   return (

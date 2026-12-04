@@ -128,7 +128,7 @@ export function RoomBookingWidget({ room }: { room: RoomCategory }) {
                   mode="single"
                   selected={checkInDate}
                   onSelect={setCheckInDate}
-                  initialFocus
+                  autoFocus
                   disabled={(date) => date < new Date(new Date().setHours(0, 0, 0, 0))}
                 />
               </PopoverContent>
@@ -158,7 +158,7 @@ export function RoomBookingWidget({ room }: { room: RoomCategory }) {
                   disabled={(date) =>
                     date <= (checkInDate || new Date(new Date().setHours(0, 0, 0, 0)))
                   }
-                  initialFocus
+                  autoFocus
                 />
               </PopoverContent>
             </Popover>

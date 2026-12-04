@@ -1,11 +1,11 @@
 'use client';
 
 import { BookingWizard } from '@/components/booking/booking-wizard';
-import { useRoomCategories } from '@/hooks/use-room-categories';
+import { usePublicRoomCategories } from '@/hooks/use-public-room-categories';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export default function BookPage() {
-  const { categories, isLoading } = useRoomCategories();
+  const { categories, isLoading } = usePublicRoomCategories();
 
   return (
     <div className="container py-12 md:py-20">

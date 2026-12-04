@@ -1,54 +1,19 @@
-'use client';
-
-import React from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import {
-  Bed,
-  MapPin,
-  UtensilsCrossed,
-  Wind,
-  Wifi,
-  Tv,
-  Star,
-  Play,
-  ArrowLeft,
-  ArrowRight,
-} from 'lucide-react';
+import { Bed, MapPin, UtensilsCrossed } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BookingBar } from '@/components/booking-bar';
-import {
-  Carousel,
-  CarouselContent,
-  CarouselItem,
-  CarouselNext,
-  CarouselPrevious,
-  CarouselDots,
-} from '@/components/ui/carousel';
-import Autoplay from 'embla-carousel-autoplay';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { RoomCategoryCard } from '@/components/room-category-card';
 import { roomCategories } from '@/lib/mock-data';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
 import { LotusIcon } from '@/components/icons/lotus-icon';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { ImageGallery } from '@/components/about/image-gallery';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from '@/components/ui/accordion';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog';
 import { AnimateIn } from '@/components/animate-in';
-import { type CarouselApi } from '@/components/ui/carousel';
+import { HeroVideoDialog } from '@/components/home/hero-video-dialog';
+import { HeroRoomCarousel } from '@/components/home/hero-room-carousel';
+import { AdBannerCarousel } from '@/components/home/ad-banner-carousel';
+import { RoomsCarousel } from '@/components/home/rooms-carousel';
+import { TestimonialsCarousel } from '@/components/home/testimonials-carousel';
+import { GallerySection } from '@/components/home/gallery-section';
+import { FaqAccordion } from '@/components/home/faq-accordion';
 
 const heroImage = PlaceHolderImages.find((img) => img.id === 'hilton-hero');
 const testimonialImages = {
@@ -104,54 +69,35 @@ const testimonials = [
   },
 ];
 
+const faqs = [
+  {
+    question: "What makes your hotel unique?",
+    answer: "Hotel Shanti Palace is crafted with a focus on tranquility and personalized service. Our serene design, elite craftsmanship, and location in a peaceful area ensure a luxurious and restful experience away from the city's hustle.",
+  },
+  {
+    question: "Do you offer customization options for stays?",
+    answer: "Yes, we are happy to help you customize your stay for special occasions like anniversaries or birthdays. We can arrange for decorations, cakes, or other special requests. Please contact our concierge service to learn more.",
+  },
+  {
+    question: "What amenities are included with the rooms?",
+    answer: "All our rooms include complimentary high-speed Wi-Fi, a flat-screen TV, premium toiletries, and daily housekeeping. Deluxe rooms and suites offer additional amenities such as a mini-bar, a coffee machine, and access to our exclusive lounge.",
+  },
+  {
+    question: "How can I book a stay or schedule a visit?",
+    answer: "You can book your stay directly through our website using the 'Book Your Stay' button. If you would like to visit the hotel before booking, please contact us via the form on our contact page to schedule a tour with our staff.",
+  },
+];
+
 export default function Home() {
-  const plugin = React.useRef(
-    Autoplay({ delay: 5000, stopOnInteraction: true })
-  );
-
-  const roomsPlugin = React.useRef(
-    Autoplay({ delay: 4000, stopOnInteraction: true })
-  );
-
-  const testimonialPlugin = React.useRef(
-    Autoplay({ delay: 7000, stopOnInteraction: true })
-  );
-
-  const [galleryApi, setGalleryApi] = React.useState<CarouselApi>();
-
-  const adPlugin = React.useRef(
-    Autoplay({ delay: 4000, stopOnInteraction: false })
-  );
-
   const galleryImages = Array.from({ length: 18 }, (_, i) =>
-    PlaceHolderImages.find(p => p.id === `gallery-${i + 1}`)
+    PlaceHolderImages.find((p) => p.id === `gallery-${i + 1}`)
   );
   const faqImage = PlaceHolderImages.find((img) => img.id === 'faq-image');
-
-  const faqs = [
-    {
-      question: "What makes your hotel unique?",
-      answer: "Hotel Shanti Palace is crafted with a focus on tranquility and personalized service. Our serene design, elite craftsmanship, and location in a peaceful area ensure a luxurious and restful experience away from the city's hustle.",
-    },
-    {
-      question: "Do you offer customization options for stays?",
-      answer: "Yes, we are happy to help you customize your stay for special occasions like anniversaries or birthdays. We can arrange for decorations, cakes, or other special requests. Please contact our concierge service to learn more.",
-    },
-    {
-      question: "What amenities are included with the rooms?",
-      answer: "All our rooms include complimentary high-speed Wi-Fi, a flat-screen TV, premium toiletries, and daily housekeeping. Deluxe rooms and suites offer additional amenities such as a mini-bar, a coffee machine, and access to our exclusive lounge.",
-    },
-    {
-      question: "How can I book a stay or schedule a visit?",
-      answer: "You can book your stay directly through our website using the 'Book Your Stay' button. If you would like to visit the hotel before booking, please contact us via the form on our contact page to schedule a tour with our staff.",
-    },
-  ];
-
 
   return (
     <div className="flex flex-col">
       {/* Hero Section */}
-      <section className="relative h-[90vh] w-full flex items-center pb-48">
+      <section className="relative min-h-[90svh] w-full flex items-center pb-48">
         {heroImage && (
           <Image
             src={heroImage.imageUrl}
@@ -177,32 +123,9 @@ export default function Home() {
                     <Button asChild size="lg" className="bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-lg py-7 px-10 rounded-full">
                         <Link href="/book">Book Now</Link>
                     </Button>
-                    <Dialog>
-                      <DialogTrigger asChild>
-                        <Button variant="link" className="text-white text-lg font-semibold">
-                            <Play className="mr-2 h-5 w-5 fill-white" />
-                            Watch video
-                        </Button>
-                      </DialogTrigger>
-                      <DialogContent className="max-w-4xl w-full p-0 border-0 bg-black/80 backdrop-blur-sm">
-                        <DialogHeader className="sr-only">
-                          <DialogTitle>Hotel Promotional Video</DialogTitle>
-                          <DialogDescription>A short video showcasing the hotel&apos;s amenities and atmosphere.</DialogDescription>
-                        </DialogHeader>
-                        <div className="aspect-video">
-                          <iframe
-                            className="w-full h-full"
-                            src="https://www.youtube.com/embed/uSJy222xhpw?autoplay=1&rel=0"
-                            title="YouTube video player"
-                            frameBorder="0"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                            allowFullScreen
-                          ></iframe>
-                        </div>
-                      </DialogContent>
-                    </Dialog>
+                    <HeroVideoDialog />
                 </div>
-                 <div className="flex gap-2 items-center mt-12">
+                 <div className="flex gap-2 items-center mt-12" aria-hidden="true">
                     <span className="h-1.5 w-1.5 rounded-full bg-white"></span>
                     <span className="h-1.5 w-1.5 rounded-full bg-white/50"></span>
                     <span className="h-1.5 w-1.5 rounded-full bg-white/50"></span>
@@ -212,45 +135,7 @@ export default function Home() {
         </div>
 
         <div className="absolute bottom-48 right-12 z-10 w-72 hidden lg:block">
-          <Carousel
-            opts={{
-              loop: true,
-            }}
-            plugins={[plugin.current]}
-            className="w-full"
-            onMouseEnter={plugin.current.stop}
-            onMouseLeave={plugin.current.reset}
-          >
-            <CarouselContent>
-              {roomCategories.map((category) => (
-                <CarouselItem key={category.id}>
-                  <Link href={`/rooms/${category.id}`}>
-                    <Card className="rounded-2xl overflow-hidden backdrop-blur-sm bg-black/20 border-white/20">
-                      <div className="relative h-40 w-full">
-                        <Image
-                          src={category.photoUrl}
-                          alt={category.name}
-                          fill
-                          className="object-cover"
-                          data-ai-hint={category.imageHint}
-                        />
-                      </div>
-                      <CardContent className="p-4 flex justify-between items-center text-white">
-                        <div>
-                          <p className="font-bold">{category.name}</p>
-                          <p className="text-sm">View Details</p>
-                        </div>
-                        <div className="text-right flex-shrink-0 pl-2">
-                          <p className="text-2xl font-bold">₹{category.basePrice}</p>
-                          <p className="text-xs">per night</p>
-                        </div>
-                      </CardContent>
-                    </Card>
-                  </Link>
-                </CarouselItem>
-              ))}
-            </CarouselContent>
-          </Carousel>
+          <HeroRoomCarousel rooms={roomCategories} />
         </div>
       </section>
 
@@ -261,68 +146,7 @@ export default function Home() {
 
       {/* Ad Banner Section */}
       <div className="container mx-auto px-4 pt-8">
-        <Carousel
-          opts={{ loop: true, align: 'center' }}
-          plugins={[adPlugin.current]}
-          className="w-full"
-        >
-          <CarouselContent>
-            {[
-              {
-                img: '/pehnava/traditional-dress.jpg',
-                tag: 'Exclusive Fashion Partner',
-                headline: 'Pehnava By Neha',
-                sub: 'Traditional & Modern Women\'s Wear · Boutique Collections · Accessories',
-                color: 'from-rose-950/90 via-rose-900/75 to-pink-800/50',
-              },
-              {
-                img: '/pehnava/accessories.jpg',
-                tag: 'Now Available at Hotel Shanti Palace',
-                headline: 'Ethnic to Contemporary — All in One Boutique',
-                sub: 'Sarees · Suits · Kurtis · Jewellery & Accessories · Pehnava By Neha',
-                color: 'from-fuchsia-950/90 via-fuchsia-900/75 to-purple-800/50',
-              },
-              {
-                img: '/pehnava/red-handbag.jpg',
-                tag: 'Women\'s Fashion Boutique',
-                headline: 'Dress to Impress with Pehnava By Neha',
-                sub: 'Curated collections for every occasion — weddings, festivals, everyday elegance',
-                color: 'from-amber-950/90 via-amber-900/75 to-orange-800/50',
-              },
-            ].map((ad, i) => (
-              <CarouselItem key={i}>
-                <div className="relative w-full overflow-hidden rounded-lg h-[72px] sm:h-[90px]">
-                  <Image
-                    src={ad.img}
-                    alt={ad.headline}
-                    fill
-                    className="object-cover"
-                    sizes="100vw"
-                  />
-                  <div className={`absolute inset-0 bg-gradient-to-r ${ad.color} flex items-center px-3 sm:px-6 md:px-12 gap-2 sm:gap-4 md:gap-8`}>
-                    <div className="shrink-0 min-w-0">
-                      <span className="text-[9px] sm:text-[10px] uppercase tracking-widest text-rose-200 font-semibold">{ad.tag}</span>
-                      <p className="text-white font-headline font-bold text-sm sm:text-xl md:text-3xl leading-tight truncate">{ad.headline}</p>
-                    </div>
-                    <div className="border-l border-white/30 pl-4 sm:pl-6 md:pl-8 hidden sm:block min-w-0">
-                      <p className="text-white/90 text-xs sm:text-sm md:text-base leading-snug line-clamp-2">{ad.sub}</p>
-                    </div>
-                    <div className="ml-auto shrink-0">
-                      <a
-                        href="https://www.instagram.com/pehnavabyneha/"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-block border border-white/60 text-white text-[10px] sm:text-xs font-semibold px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-full hover:bg-white hover:text-rose-900 transition-colors whitespace-nowrap"
-                      >
-                        Explore →
-                      </a>
-                    </div>
-                  </div>
-                </div>
-              </CarouselItem>
-            ))}
-          </CarouselContent>
-        </Carousel>
+        <AdBannerCarousel />
       </div>
 
       {/* Why Choose Us Section */}
@@ -358,26 +182,7 @@ export default function Home() {
             Each room is designed to be a sanctuary of comfort, offering a perfect blend of modern amenities and elegant decor.
           </p>
           <div className="mt-12 relative">
-            <Carousel
-              opts={{ align: 'start', loop: true }}
-              plugins={[roomsPlugin.current]}
-              onMouseEnter={roomsPlugin.current.stop}
-              onMouseLeave={roomsPlugin.current.reset}
-              className="w-full"
-            >
-              <CarouselContent className="-ml-4">
-                {roomCategories.map((category) => (
-                  <CarouselItem key={category.id} className="pl-4 basis-[85%] sm:basis-1/2 lg:basis-1/3">
-                    <div className="h-full">
-                      <RoomCategoryCard category={category} />
-                    </div>
-                  </CarouselItem>
-                ))}
-              </CarouselContent>
-              <CarouselPrevious className="-left-5 shadow-md" />
-              <CarouselNext className="-right-5 shadow-md" />
-              <CarouselDots />
-            </Carousel>
+            <RoomsCarousel rooms={roomCategories} />
           </div>
         </div>
       </section>
@@ -389,48 +194,7 @@ export default function Home() {
             What Our Guests Say
           </h2>
           <div className="relative">
-            <Carousel
-              opts={{ align: 'start', loop: true }}
-              plugins={[testimonialPlugin.current]}
-              onMouseEnter={testimonialPlugin.current.stop}
-              onMouseLeave={testimonialPlugin.current.reset}
-              className="w-full"
-            >
-              <CarouselContent className="-ml-4">
-                {testimonials.map((testimonial, index) => (
-                  <CarouselItem key={index} className="pl-4 basis-[85%] md:basis-1/2 lg:basis-1/3">
-                    <div className="p-2 h-full">
-                      <Card className="bg-card border-border shadow-lg h-full flex flex-col">
-                        <CardHeader>
-                          <div className="flex items-center gap-4">
-                            {testimonial.avatar && (
-                              <Avatar className="h-16 w-16">
-                                <AvatarImage src={testimonial.avatar} alt={testimonial.name} data-ai-hint={testimonial.avatarHint} />
-                                <AvatarFallback>{testimonial.name.charAt(0)}</AvatarFallback>
-                              </Avatar>
-                            )}
-                            <div>
-                              <CardTitle className="text-xl">{testimonial.name}</CardTitle>
-                              <div className="flex text-primary mt-1">
-                                {[...Array(testimonial.rating)].map((_, i) => (
-                                  <Star key={i} className="w-5 h-5 fill-current" />
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </CardHeader>
-                        <CardContent className="flex-grow">
-                          <p className="text-muted-foreground italic">&ldquo;{testimonial.review}&rdquo;</p>
-                        </CardContent>
-                      </Card>
-                    </div>
-                  </CarouselItem>
-                ))}
-              </CarouselContent>
-              <CarouselPrevious className="-left-5 shadow-md" />
-              <CarouselNext className="-right-5 shadow-md" />
-              <CarouselDots />
-            </Carousel>
+            <TestimonialsCarousel testimonials={testimonials} />
           </div>
         </div>
       </section>
@@ -438,30 +202,7 @@ export default function Home() {
       {/* Gallery Section */}
       <section className="py-20 bg-card">
         <div className="container mx-auto px-4">
-          <div className="flex items-center justify-between mb-8">
-            <h2 className="text-4xl md:text-5xl font-bold text-foreground">
-              A Glimpse of Shanti
-            </h2>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-10 w-10 rounded-full"
-                onClick={() => galleryApi?.scrollPrev()}
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-10 w-10 rounded-full"
-                onClick={() => galleryApi?.scrollNext()}
-              >
-                <ArrowRight className="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-          <ImageGallery images={galleryImages} onApiReady={setGalleryApi} />
+          <GallerySection images={galleryImages} />
         </div>
       </section>
 
@@ -602,18 +343,7 @@ export default function Home() {
             </div>
 
             <div>
-              <Accordion type="single" collapsible defaultValue="item-0" className="w-full space-y-4">
-                {faqs.map((faq, index) => (
-                  <AccordionItem key={index} value={`item-${index}`} className="bg-card rounded-lg px-6 border-b-0 shadow-sm">
-                    <AccordionTrigger className="text-lg font-semibold text-left hover:no-underline py-6">
-                      {faq.question}
-                    </AccordionTrigger>
-                    <AccordionContent className="text-muted-foreground text-base pt-0 pb-6">
-                      {faq.answer}
-                    </AccordionContent>
-                  </AccordionItem>
-                ))}
-              </Accordion>
+              <FaqAccordion faqs={faqs} />
             </div>
           </div>
         </div>

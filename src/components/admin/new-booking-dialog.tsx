@@ -3,10 +3,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import {
-  addDoc, collection, serverTimestamp,
-  getDocs, query, where, updateDoc, doc, writeBatch,
-} from 'firebase/firestore';
 import { format, differenceInDays, parseISO, isValid } from 'date-fns';
 import { Plus, AlertTriangle, CheckCircle2, CalendarDays, BedDouble, LogIn } from 'lucide-react';
 
@@ -25,7 +21,8 @@ import {
 } from '@/components/ui/select';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { cn } from '@/lib/utils';
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
+import { errorMessage } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import { useRoomCategories } from '@/hooks/use-room-categories';
 import { AdminBookingFormSchema, type AdminBookingFormData } from '@/lib/schemas';
@@ -46,22 +43,12 @@ export function NewBookingDialog({
     if (controlledOnOpenChange) controlledOnOpenChange(v);
     else setInternalOpen(v);
   };
-  const firestore = useFirestore();
   const { toast } = useToast();
   const { categories } = useRoomCategories();
 
-  // Fetch rooms & bookings for availability check
-  const roomsQuery = useMemoFirebase(
-    () => (firestore && open ? collection(firestore, 'rooms') : null),
-    [firestore, open]
-  );
-  const { data: rooms } = useCollection<Room>(roomsQuery);
-
-  const bookingsQuery = useMemoFirebase(
-    () => (firestore && open ? collection(firestore, 'bookings') : null),
-    [firestore, open]
-  );
-  const { data: bookings } = useCollection<Booking>(bookingsQuery);
+  // Fetch rooms & bookings for the availability check (only while the dialog is open)
+  const { data: rooms } = useAdminCollection<Room>('rooms', { enabled: open });
+  const { data: bookings } = useAdminCollection<Booking>('bookings', { enabled: open });
 
   const form = useForm<AdminBookingFormData>({
     resolver: zodResolver(AdminBookingFormSchema),
@@ -146,10 +133,6 @@ export function NewBookingDialog({
   }, [categoryId, checkIn, checkOut, rooms, bookings]);
 
   const onSubmit = async (data: AdminBookingFormData) => {
-    if (!firestore) {
-      toast({ variant: 'destructive', title: 'Error', description: 'Database not connected.' });
-      return;
-    }
     const category = categories.find(c => c.id === data.categoryId);
     if (!category) return;
 
@@ -163,73 +146,28 @@ export function NewBookingDialog({
       return;
     }
 
-    const numberOfNights = differenceInDays(data.checkOut, data.checkIn);
-
-    // Upsert guest: find by phone or create new
-    let guestId: string | undefined;
-    try {
-      const guestsRef = collection(firestore, 'guests');
-      const q = query(guestsRef, where('phone', '==', data.guestPhone));
-      const snapshot = await getDocs(q);
-      if (!snapshot.empty) {
-        const existing = snapshot.docs[0];
-        guestId = existing.id;
-        await updateDoc(doc(firestore, 'guests', guestId), {
-          name: data.guestName,
-          email: data.guestEmail,
-        });
-      } else {
-        const newGuest = await addDoc(guestsRef, {
-          name: data.guestName,
-          phone: data.guestPhone,
-          email: data.guestEmail,
-          totalStays: 0,
-          source: 'walkin',
-          createdAt: serverTimestamp(),
-        });
-        guestId = newGuest.id;
-      }
-    } catch {
-      // non-fatal — booking proceeds without guestId
-    }
-
     const doInstantCheckIn = instantCheckIn && showInstantOption && !!instantRoomId;
     const selectedRoom = doInstantCheckIn
       ? availableRoomsForInstant.find(r => r.id === instantRoomId)
       : null;
 
-    const payload: Omit<Booking, 'id'> = {
-      guestName: data.guestName,
-      guestPhone: data.guestPhone,
-      guestEmail: data.guestEmail,
-      numberOfGuests: data.numberOfGuests,
-      numberOfRooms: 1,
-      categoryId: category.id,
-      categoryName: category.name,
-      checkIn: format(data.checkIn, 'yyyy-MM-dd'),
-      checkOut: format(data.checkOut, 'yyyy-MM-dd'),
-      numberOfNights,
-      totalPrice: numberOfNights * category.basePrice,
-      status: doInstantCheckIn ? 'checked_in' : 'reserved',
-      bookingType: data.bookingType,
-      source: 'admin',
-      specialRequests: data.specialRequests || '',
-      createdAt: serverTimestamp() as any,
-      ...(guestId ? { guestId } : {}),
-      ...(doInstantCheckIn && selectedRoom ? { roomId: selectedRoom.id, roomNumber: selectedRoom.roomNumber } : {}),
-    };
-
     try {
-      const bookingRef = await addDoc(collection(firestore, 'bookings'), payload);
+      // The server finds/creates the guest by phone, prices the stay, and (for instant check-in)
+      // occupies the room — all in one transaction.
+      await admin.createBooking({
+        guestName: data.guestName,
+        guestPhone: data.guestPhone,
+        guestEmail: data.guestEmail,
+        numberOfGuests: data.numberOfGuests,
+        categoryId: category.id,
+        checkIn: format(data.checkIn, 'yyyy-MM-dd'),
+        checkOut: format(data.checkOut, 'yyyy-MM-dd'),
+        specialRequests: data.specialRequests || '',
+        bookingType: data.bookingType,
+        instantRoomId: doInstantCheckIn && selectedRoom ? selectedRoom.id : undefined,
+      });
 
       if (doInstantCheckIn && selectedRoom) {
-        const batch = writeBatch(firestore);
-        batch.update(doc(firestore, 'rooms', selectedRoom.id), {
-          status: 'occupied',
-          housekeepingStatus: 'dirty',
-          currentBookingId: bookingRef.id,
-        });
-        await batch.commit();
         toast({ title: 'Checked In', description: `${data.guestName} checked in to Room ${selectedRoom.roomNumber}.` });
       } else {
         toast({ title: 'Booking Created', description: `Reservation for ${data.guestName} added.` });
@@ -237,8 +175,8 @@ export function NewBookingDialog({
 
       form.reset();
       setOpen(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to create booking.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to create booking.') });
     }
   };
 

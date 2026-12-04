@@ -21,8 +21,9 @@ export async function generateStaticParams() {
   }));
 }
 
-export default function RoomDetailPage({ params }: { params: { id: string } }) {
-  const room = roomCategories.find((r) => r.id === params.id) as RoomCategory;
+export default async function RoomDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const room = roomCategories.find((r) => r.id === id) as RoomCategory;
 
   if (!room) {
     notFound();

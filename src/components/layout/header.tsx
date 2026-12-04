@@ -17,26 +17,27 @@ const navLinks = [
   { href: '/contact', label: 'Contact' },
 ];
 
-export function Header() {
-  const pathname = usePathname();
-  const [roomsOpen, setRoomsOpen] = useState(false);
-  const [mobileRoomsOpen, setMobileRoomsOpen] = useState(false);
-
-  const headerClasses = "sticky top-0 z-50 w-full transition-all duration-300 bg-background shadow-md";
-
-  const NavLink = ({ href, label, isMobile = false }: { href: string; label: string; isMobile?: boolean }) => (
-    <Link href={href}>
-      <span
-        className={cn(
-          "transition-colors hover:text-primary font-medium",
-          pathname === href ? "text-primary" : "text-foreground",
-          isMobile ? "text-2xl p-4" : "text-base"
-        )}
-      >
-        {label}
-      </span>
+function NavLink({ href, label, active }: { href: string; label: string; active: boolean }) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'font-medium text-base transition-colors hover:text-primary',
+        active ? 'text-primary' : 'text-foreground'
+      )}
+    >
+      {label}
     </Link>
   );
+}
+
+export function Header() {
+  const pathname = usePathname();
+  const [mobileRoomsOpen, setMobileRoomsOpen] = useState(false);
+
+  const headerClasses =
+    "sticky top-0 z-50 w-full border-b border-border/60 bg-background/90 backdrop-blur-md supports-[backdrop-filter]:bg-background/75";
 
   return (
     <header className={headerClasses}>
@@ -48,53 +49,47 @@ export function Header() {
 
           {/* Desktop Navigation */}
           <nav className="hidden md:flex items-center gap-8">
-            <NavLink href="/" label="Home" />
-            <NavLink href="/about" label="About" />
+            <NavLink href="/" label="Home" active={pathname === '/'} />
 
-            <NavLink href="/contact" label="Contact" />
-
-            {/* Rooms dropdown */}
-            <div
-              className="relative"
-              onMouseEnter={() => setRoomsOpen(true)}
-              onMouseLeave={() => setRoomsOpen(false)}
-            >
-              <Link href="/rooms">
-                <span
-                  className={cn(
-                    "flex items-center gap-1 transition-colors hover:text-primary font-medium text-base",
-                    pathname.startsWith('/rooms') ? "text-primary" : "text-foreground"
-                  )}
-                >
-                  Rooms <ChevronDown className={cn("h-4 w-4 transition-transform", roomsOpen && "rotate-180")} />
-                </span>
+            {/* Rooms dropdown — pure CSS (hover + keyboard focus), no JS state */}
+            <div className="group relative">
+              <Link
+                href="/rooms"
+                aria-haspopup="menu"
+                className={cn(
+                  "flex items-center gap-1 transition-colors hover:text-primary font-medium text-base",
+                  pathname.startsWith('/rooms') ? "text-primary" : "text-foreground"
+                )}
+              >
+                Rooms
+                <ChevronDown className="h-4 w-4 transition-transform duration-200 group-hover:rotate-180 group-focus-within:rotate-180" />
               </Link>
 
-              {roomsOpen && (
-                <div className="absolute top-full left-1/2 -translate-x-1/2 pt-2 z-50">
-                  <div className="bg-background border rounded-lg shadow-lg py-1 min-w-48">
+              <div className="invisible absolute top-full left-1/2 z-50 -translate-x-1/2 pt-2 opacity-0 transition-[opacity,visibility] duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+                <div className="bg-background border rounded-xl shadow-lg py-1 min-w-64">
+                  <Link
+                    href="/rooms"
+                    className="block px-4 py-2 text-sm hover:bg-muted transition-colors font-medium"
+                  >
+                    All Rooms
+                  </Link>
+                  <div className="border-t my-1" />
+                  {roomCategories.filter(c => c.isActive).map(cat => (
                     <Link
-                      href="/rooms"
-                      className="block px-4 py-2 text-sm hover:bg-muted transition-colors font-medium"
+                      key={cat.id}
+                      href={`/rooms?category=${cat.id}`}
+                      className="block px-4 py-2 text-sm hover:bg-muted transition-colors"
                     >
-                      All Rooms
+                      <span>{cat.name}</span>
+                      <span className="ml-2 whitespace-nowrap text-xs text-muted-foreground">₹{cat.basePrice.toLocaleString('en-IN')}/night</span>
                     </Link>
-                    <div className="border-t my-1" />
-                    {roomCategories.filter(c => c.isActive).map(cat => (
-                      <Link
-                        key={cat.id}
-                        href={`/rooms?category=${cat.id}`}
-                        className="block px-4 py-2 text-sm hover:bg-muted transition-colors"
-                      >
-                        <span>{cat.name}</span>
-                        <span className="ml-2 text-xs text-muted-foreground">₹{cat.basePrice.toLocaleString('en-IN')}/night</span>
-                      </Link>
-                    ))}
-                  </div>
+                  ))}
                 </div>
-              )}
+              </div>
             </div>
 
+            <NavLink href="/about" label="About" active={pathname === '/about'} />
+            <NavLink href="/contact" label="Contact" active={pathname === '/contact'} />
           </nav>
 
           <div className="flex items-center gap-3">
@@ -139,7 +134,7 @@ export function Header() {
                       </Link>
                     </div>
                     <nav className="flex flex-col flex-grow px-6 py-8 gap-1">
-                      {navLinks.map((link) => (
+                      {navLinks.slice(0, 1).map((link) => (
                         <SheetClose asChild key={link.href}>
                           <Link
                             href={link.href}
@@ -185,6 +180,20 @@ export function Header() {
                           </div>
                         )}
                       </div>
+                      {navLinks.slice(1).map((link) => (
+                        <SheetClose asChild key={link.href}>
+                          <Link
+                            href={link.href}
+                            className={cn(
+                              "text-lg font-medium py-3 px-2 rounded-lg transition-colors hover:text-primary hover:bg-muted",
+                              pathname === link.href ? "text-primary bg-muted" : "text-foreground"
+                            )}
+                          >
+                            {link.label}
+                          </Link>
+                        </SheetClose>
+                      ))}
+
                     </nav>
                     <div className="px-6 py-4 border-t space-y-3">
                       {/* Fashion Partner — mobile */}

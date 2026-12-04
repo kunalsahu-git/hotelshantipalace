@@ -21,8 +21,7 @@ import {
   Building,
   BedDouble,
 } from 'lucide-react';
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy, where } from 'firebase/firestore';
+import { useAdminCollection } from '@/lib/admin-api';
 import { isToday, format, addDays, parseISO, differenceInDays } from 'date-fns';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
@@ -30,37 +29,24 @@ import { useAdmin } from '@/components/admin/admin-provider';
 
 export default function DashboardPage() {
   const { isStaffLoading } = useAdmin();
-  const firestore = useFirestore();
-
   const canFetch = !isStaffLoading;
 
-  const roomsQuery = useMemoFirebase(
-    () => (firestore && canFetch ? collection(firestore, 'rooms') : null),
-    [firestore, canFetch]
-  );
-  const { data: roomsData, isLoading: roomsLoading } = useCollection(roomsQuery);
+  const { data: roomsData, isLoading: roomsLoading } = useAdminCollection<any>('rooms', { enabled: canFetch });
   const totalRooms = roomsData?.length ?? 0;
   const occupiedRooms = roomsData?.filter((r: any) => r.status === 'occupied').length ?? 0;
   const availableRooms = roomsData?.filter((r: any) => r.status === 'available').length ?? 0;
   const occupancyPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
-  const newEnquiriesQuery = useMemoFirebase(
-    () =>
-      firestore && canFetch
-        ? query(collection(firestore, 'enquiries'), where('status', '==', 'new'))
-        : null,
-    [firestore, canFetch]
-  );
-  const { data: newEnquiries, isLoading: enquiriesLoading } = useCollection(newEnquiriesQuery);
+  const { data: newEnquiries, isLoading: enquiriesLoading } = useAdminCollection<any>('enquiries', {
+    where: { status: 'new' },
+    enabled: canFetch,
+  });
 
-  const allBookingsQuery = useMemoFirebase(
-    () =>
-      firestore && canFetch
-        ? query(collection(firestore, 'bookings'), orderBy('createdAt', 'desc'))
-        : null,
-    [firestore, canFetch]
-  );
-  const { data: allBookings, isLoading: bookingsLoading } = useCollection(allBookingsQuery);
+  const { data: allBookings, isLoading: bookingsLoading } = useAdminCollection<any>('bookings', {
+    sort: 'createdAt',
+    dir: 'desc',
+    enabled: canFetch,
+  });
 
   const websiteBookings = allBookings?.filter((b: any) => {
     if (b.source !== 'website') return false;

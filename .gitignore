@@ -43,3 +43,10 @@ next-env.d.ts
 # firebase
 firebase-debug.log
 firestore-debug.log
+# keep the shared env template tracked
+!.env.local.example
+
+# Firestore migration: never commit service-account keys or data dumps
+service-account*.json
+*-firebase-adminsdk-*.json
+/firestore-export/

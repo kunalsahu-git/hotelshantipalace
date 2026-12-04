@@ -1,20 +1,12 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import {
-  collection,
-  doc,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  serverTimestamp,
-} from 'firebase/firestore';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { Plus, Pencil, Trash2, LayoutGrid } from 'lucide-react';
 
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
 import type { RoomCategory } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -65,7 +57,6 @@ function CategoryFormDialog({
   onOpenChange: (v: boolean) => void;
   existing?: CategoryWithId | null;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const form = useForm<CategoryFormData>({
@@ -88,7 +79,6 @@ function CategoryFormDialog({
   }, [open, existing]);
 
   const onSubmit = async (data: CategoryFormData) => {
-    if (!firestore) return;
     const amenities = data.amenities
       .split(',')
       .map(a => a.trim())
@@ -101,20 +91,16 @@ function CategoryFormDialog({
       maxOccupancy: data.maxOccupancy,
       amenities,
       photoUrl: data.photoUrl || '',
-      imageHint: 'hotel room',
-      gallery: [],
       isActive: data.isActive,
     };
 
     try {
       if (existing) {
-        await updateDoc(doc(firestore, 'roomCategories', existing.id), payload);
+        // The gallery and image hint are not editable here, so an edit leaves them untouched.
+        await admin.update('roomCategories', existing.id, payload);
         toast({ title: 'Category Updated', description: `${data.name} updated successfully.` });
       } else {
-        await addDoc(collection(firestore, 'roomCategories'), {
-          ...payload,
-          createdAt: serverTimestamp(),
-        });
+        await admin.create('roomCategories', { ...payload, imageHint: 'hotel room', gallery: [] });
         toast({ title: 'Category Created', description: `${data.name} added to room categories.` });
       }
       form.reset();
@@ -212,21 +198,15 @@ function CategoryFormDialog({
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 export default function CategoriesPage() {
-  const firestore = useFirestore();
   const { toast } = useToast();
   const [addOpen, setAddOpen] = useState(false);
   const [editCategory, setEditCategory] = useState<CategoryWithId | null>(null);
 
-  const categoriesQuery = useMemoFirebase(
-    () => firestore ? collection(firestore, 'roomCategories') : null,
-    [firestore]
-  );
-  const { data: categories, isLoading } = useCollection<RoomCategory>(categoriesQuery);
+  const { data: categories, isLoading } = useAdminCollection<RoomCategory>('roomCategories');
 
   const handleDelete = async (cat: CategoryWithId) => {
-    if (!firestore) return;
     try {
-      await deleteDoc(doc(firestore, 'roomCategories', cat.id));
+      await admin.remove('roomCategories', cat.id);
       toast({ title: 'Category Deleted', description: `${cat.name} removed.` });
     } catch {
       toast({ variant: 'destructive', title: 'Error', description: 'Could not delete category.' });
@@ -234,9 +214,8 @@ export default function CategoriesPage() {
   };
 
   const handleToggleActive = async (cat: CategoryWithId) => {
-    if (!firestore) return;
     try {
-      await updateDoc(doc(firestore, 'roomCategories', cat.id), { isActive: !cat.isActive });
+      await admin.update('roomCategories', cat.id, { isActive: !cat.isActive });
       toast({ title: cat.isActive ? 'Deactivated' : 'Activated', description: `${cat.name} is now ${cat.isActive ? 'inactive' : 'active'}.` });
     } catch {
       toast({ variant: 'destructive', title: 'Error', description: 'Could not update category.' });

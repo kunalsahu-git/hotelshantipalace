@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { doc, getDoc, updateDoc, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import QRCode from 'react-qr-code';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -16,7 +15,7 @@ import {
   Smartphone, Monitor, BedDouble, User,
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { useFirestore } from '@/firebase';
+import { admin } from '@/lib/admin-api';
 import type { Booking, Room, Guest } from '@/lib/types';
 
 async function uploadIdPhoto(file: File, guestId: string, side: 'front' | 'back'): Promise<string> {
@@ -176,7 +175,6 @@ function IdUploadStep({
   onBack: () => void;
   onGuestCreated: (guestId: string) => void;
 }) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const [uploadMode, setUploadMode] = useState<'local' | 'qr' | null>(null);
@@ -187,7 +185,7 @@ function IdUploadStep({
   const [idFrontPreview, setIdFrontPreview] = useState<string | null>(guest?.idFrontUrl || null);
   const [idBackPreview, setIdBackPreview] = useState<string | null>(guest?.idBackUrl || null);
   const [uploading, setUploading] = useState(false);
-  // idUploaded is true only when the ID is actually saved to Firestore/Storage
+  // idUploaded is true only when the ID is actually saved
   const [idUploaded, setIdUploaded] = useState(!!guest?.idFrontUrl);
   const [currentGuestId, setCurrentGuestId] = useState<string | undefined>(guestId);
   const [pollCount, setPollCount] = useState(0);
@@ -215,15 +213,14 @@ function IdUploadStep({
     if (uploadMode !== 'qr' || idUploaded || pollCount >= 100) return;
 
     const interval = setInterval(async () => {
-      if (!firestore) return;
       setPollCount(c => c + 1);
 
       // If booking has no guestId yet, re-fetch it (the QR page may have created one)
       let resolvedGuestId = currentGuestId;
       if (!resolvedGuestId) {
         try {
-          const bSnap = await getDoc(doc(firestore, 'bookings', bookingId));
-          const gId = bSnap.exists() ? (bSnap.data().guestId as string | undefined) : undefined;
+          const b = await admin.get<{ guestId?: string }>('bookings', bookingId);
+          const gId = b?.guestId;
           if (gId) {
             resolvedGuestId = gId;
             setCurrentGuestId(gId);
@@ -235,9 +232,8 @@ function IdUploadStep({
       if (!resolvedGuestId) return;
 
       try {
-        const snap = await getDoc(doc(firestore, 'guests', resolvedGuestId));
-        if (snap.exists()) {
-          const data = snap.data();
+        const data = await admin.get<GuestWithId>('guests', resolvedGuestId);
+        if (data) {
           if (data.idFrontUrl) {
             setIdUploaded(true);
             setIdFrontPreview(data.idFrontUrl);
@@ -249,22 +245,20 @@ function IdUploadStep({
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [uploadMode, idUploaded, pollCount, firestore, bookingId, currentGuestId, onGuestCreated, toast]);
+  }, [uploadMode, idUploaded, pollCount, bookingId, currentGuestId, onGuestCreated, toast]);
 
   // Create guest if booking has no guestId yet
   const ensureGuest = async (): Promise<string | null> => {
     if (currentGuestId) return currentGuestId;
-    if (!firestore) return null;
     try {
-      const guestRef = await addDoc(collection(firestore, 'guests'), {
+      const guestRef = await admin.create<{ id: string }>('guests', {
         name: guestName,
         email: guestEmail,
         phone: guestPhone,
         totalStays: 0,
         source: 'walkin',
-        createdAt: serverTimestamp(),
       });
-      await updateDoc(doc(firestore, 'bookings', bookingId), { guestId: guestRef.id });
+      await admin.update('bookings', bookingId, { guestId: guestRef.id });
       setCurrentGuestId(guestRef.id);
       onGuestCreated(guestRef.id);
       return guestRef.id;
@@ -294,7 +288,6 @@ function IdUploadStep({
   };
 
   const handleLocalUpload = async () => {
-    if (!firestore) return;
     if (!idType || !idNumber) {
       toast({ variant: 'destructive', title: 'Error', description: 'Please enter ID type and number.' });
       return;
@@ -309,7 +302,7 @@ function IdUploadStep({
       const resolvedGuestId = await ensureGuest();
       if (!resolvedGuestId) return;
 
-      const updates: Record<string, any> = { idType, idNumber, idUploadedAt: serverTimestamp() };
+      const updates: Record<string, any> = { idType, idNumber, idUploadedAt: new Date().toISOString() };
 
       updates.idFrontUrl = await uploadIdPhoto(idFrontFile, resolvedGuestId, 'front');
 
@@ -317,7 +310,7 @@ function IdUploadStep({
         updates.idBackUrl = await uploadIdPhoto(idBackFile, resolvedGuestId, 'back');
       }
 
-      await updateDoc(doc(firestore, 'guests', resolvedGuestId), updates);
+      await admin.update('guests', resolvedGuestId, updates);
       setIdUploaded(true);
       toast({ title: 'ID Saved', description: 'Guest ID has been saved.' });
     } catch (err) {
@@ -737,7 +730,6 @@ export function CheckInWizard({
   onConfirm,
   isLoading,
 }: CheckInWizardProps) {
-  const firestore = useFirestore();
   const { toast } = useToast();
 
   const [step, setStep] = useState<CheckInStep>('details');
@@ -751,11 +743,9 @@ export function CheckInWizard({
 
   // Load guest when dialog opens
   useEffect(() => {
-    if (!open || !firestore || !booking.guestId) return;
-    getDoc(doc(firestore, 'guests', booking.guestId)).then(snap => {
-      if (snap.exists()) setGuest({ ...snap.data(), id: snap.id } as GuestWithId);
-    });
-  }, [open, firestore, booking.guestId]);
+    if (!open || !booking.guestId) return;
+    admin.get<GuestWithId>('guests', booking.guestId).then(g => { if (g) setGuest(g); }).catch(() => {});
+  }, [open, booking.guestId]);
 
   // Reset when closed
   useEffect(() => {
@@ -778,24 +768,22 @@ export function CheckInWizard({
     if (idx > 0) setStep(STEPS[idx - 1]);
   };
 
-  // Step 1 → save edits to Firestore before advancing
+  // Step 1 → save edits before advancing
   const handleStep1Next = async (data: GuestFormData) => {
-    if (firestore) {
-      setSavingDetails(true);
-      try {
-        await updateDoc(doc(firestore, 'bookings', booking.id), {
-          guestName: data.guestName,
-          guestPhone: data.guestPhone,
-          guestEmail: data.guestEmail,
-          numberOfGuests: data.numberOfGuests,
-          specialRequests: data.specialRequests,
-        });
-        setCurrentBooking(b => ({ ...b, ...data }));
-      } catch {
-        toast({ variant: 'destructive', title: 'Warning', description: 'Could not save guest details update. Continuing anyway.' });
-      } finally {
-        setSavingDetails(false);
-      }
+    setSavingDetails(true);
+    try {
+      await admin.update('bookings', booking.id, {
+        guestName: data.guestName,
+        guestPhone: data.guestPhone,
+        guestEmail: data.guestEmail,
+        numberOfGuests: data.numberOfGuests,
+        specialRequests: data.specialRequests,
+      });
+      setCurrentBooking(b => ({ ...b, ...data }));
+    } catch {
+      toast({ variant: 'destructive', title: 'Warning', description: 'Could not save guest details update. Continuing anyway.' });
+    } finally {
+      setSavingDetails(false);
     }
     goNext();
   };
@@ -815,10 +803,8 @@ export function CheckInWizard({
   };
 
   const handleIdRefresh = () => {
-    if (!firestore || !currentGuestId) return;
-    getDoc(doc(firestore, 'guests', currentGuestId)).then(snap => {
-      if (snap.exists()) setGuest({ ...snap.data(), id: snap.id } as GuestWithId);
-    });
+    if (!currentGuestId) return;
+    admin.get<GuestWithId>('guests', currentGuestId).then(g => { if (g) setGuest(g); }).catch(() => {});
   };
 
   const stepIndex = STEPS.indexOf(step);

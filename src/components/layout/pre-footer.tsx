@@ -43,6 +43,7 @@ export function PreFooter() {
                     alt={subImage.description}
                     fill
                     className="object-cover"
+                    sizes="(max-width: 1024px) 100vw, 50vw"
                     data-ai-hint={subImage.imageHint}
                  />
               )}
@@ -62,6 +63,7 @@ export function PreFooter() {
                     alt={mainImage.description}
                     fill
                     className="object-cover"
+                    sizes="(max-width: 1024px) 100vw, 50vw"
                     data-ai-hint={mainImage.imageHint}
                  />
               )}

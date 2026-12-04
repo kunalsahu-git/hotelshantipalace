@@ -1,0 +1,18 @@
+# Free local PostgreSQL for development:  docker compose up -d
+# Production uses a managed Postgres (e.g. Neon free tier) — only DATABASE_URL changes.
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: shantipalace-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shanti
+      POSTGRES_PASSWORD: shanti_local_dev
+      POSTGRES_DB: shantipalace
+    ports:
+      - '127.0.0.1:5433:5432'   # bound to localhost only
+    volumes:
+      - shantipalace-pgdata:/var/lib/postgresql/data
+
+volumes:
+  shantipalace-pgdata:

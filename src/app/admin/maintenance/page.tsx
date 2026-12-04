@@ -1,23 +1,13 @@
 'use client';
 
 import { useState, useMemo } from 'react';
-import {
-  collection,
-  query,
-  orderBy,
-  doc,
-  updateDoc,
-  addDoc,
-  writeBatch,
-  serverTimestamp,
-} from 'firebase/firestore';
 import { format } from 'date-fns';
 import { Plus, Wrench, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 
-import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
+import { admin, useAdminCollection } from '@/lib/admin-api';
 import { toDate } from '@/lib/utils';
 import type { MaintenanceTicket, Room } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
@@ -65,7 +55,6 @@ function PriorityBadge({ priority }: { priority: MaintenanceTicket['priority'] }
 
 function NewTicketDialog({ rooms }: { rooms: (Room & { id: string })[] }) {
   const [open, setOpen] = useState(false);
-  const firestore = useFirestore();
   const { user } = useAdmin();
   const { toast } = useToast();
 
@@ -75,12 +64,11 @@ function NewTicketDialog({ rooms }: { rooms: (Room & { id: string })[] }) {
   });
 
   const onSubmit = async (data: TicketFormData) => {
-    if (!firestore) return;
     const room = rooms.find(r => r.id === data.roomId);
     if (!room) return;
 
     try {
-      await addDoc(collection(firestore, 'maintenanceTickets'), {
+      await admin.create('maintenanceTickets', {
         roomId: room.id,
         roomNumber: room.roomNumber,
         title: data.title,
@@ -88,7 +76,6 @@ function NewTicketDialog({ rooms }: { rooms: (Room & { id: string })[] }) {
         priority: data.priority,
         status: 'open',
         raisedBy: user?.name ?? 'Admin',
-        raisedAt: serverTimestamp(),
       });
       toast({ title: 'Ticket Raised', description: `Maintenance ticket for Room ${room.roomNumber} created.` });
       form.reset();
@@ -187,49 +174,20 @@ function NewTicketDialog({ rooms }: { rooms: (Room & { id: string })[] }) {
 }
 
 export default function MaintenancePage() {
-  const firestore = useFirestore();
-  const { user } = useAdmin();
   const { toast } = useToast();
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<MaintenanceTicket['status'] | 'all'>('all');
   const [priorityFilter, setPriorityFilter] = useState<MaintenanceTicket['priority'] | 'all'>('all');
 
-  const ticketsQuery = useMemoFirebase(
-    () => firestore ? query(collection(firestore, 'maintenanceTickets'), orderBy('raisedAt', 'desc')) : null,
-    [firestore]
-  );
-  const { data: tickets, isLoading } = useCollection<MaintenanceTicket>(ticketsQuery);
-
-  const roomsQuery = useMemoFirebase(
-    () => firestore ? collection(firestore, 'rooms') : null,
-    [firestore]
-  );
-  const { data: rooms } = useCollection<Room>(roomsQuery);
+  const { data: tickets, isLoading } = useAdminCollection<MaintenanceTicket>('maintenanceTickets', { sort: 'raisedAt', dir: 'desc' });
+  const { data: rooms } = useAdminCollection<Room>('rooms');
 
   const handleStatusChange = async (ticket: MaintenanceTicket & { id: string }, newStatus: MaintenanceTicket['status']) => {
-    if (!firestore) return;
     setLoadingId(ticket.id);
     try {
-      const batch = writeBatch(firestore);
-
-      batch.update(doc(firestore, 'maintenanceTickets', ticket.id), {
-        status: newStatus,
-        ...(newStatus === 'resolved' ? { resolvedAt: serverTimestamp(), resolvedBy: user?.name ?? 'Admin' } : {}),
-      });
-
-      // When resolved, set the room back to available (only if it's still in maintenance)
-      if (newStatus === 'resolved' && ticket.roomId) {
-        const room = (rooms as (Room & { id: string })[] | undefined)?.find(r => r.id === ticket.roomId);
-        if (room?.status === 'maintenance') {
-          batch.update(doc(firestore, 'rooms', ticket.roomId), {
-            status: 'available',
-            housekeepingStatus: 'dirty',
-          });
-        }
-      }
-
-      await batch.commit();
+      // Resolving also frees the room (if it is still in maintenance) — done together on the server.
+      await admin.setTicketStatus(ticket.id, newStatus);
       toast({ title: newStatus === 'in_progress' ? 'Ticket started.' : 'Ticket resolved — room set to available.' });
     } catch {
       toast({ variant: 'destructive', title: 'Update failed.' });
