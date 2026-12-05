@@ -1,47 +1,27 @@
 import type { Metadata } from 'next';
+import { eq } from 'drizzle-orm';
+import { db } from '@/db';
+import { bills } from '@/db/schema';
+import { getHotelSettings } from '@/server/hotel';
 import { BillPageClient } from './bill-page-client';
-
-const PROJECT_ID = 'studio-3769306278-2cbbf';
-const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
-
-// Helper: extract a string value from a Firestore REST API field
-function str(field: Record<string, unknown> | undefined): string {
-  if (!field) return '';
-  return (field.stringValue as string) ?? '';
-}
-
-// Helper: extract a number from a Firestore REST API field
-function num(field: Record<string, unknown> | undefined): number {
-  if (!field) return 0;
-  return Number(field.doubleValue ?? field.integerValue ?? 0);
-}
 
 async function fetchBillMeta(id: string) {
   try {
-    const [billRes, settingsRes] = await Promise.all([
-      fetch(`${FIRESTORE_BASE}/bills/${id}`, { cache: 'no-store' }),
-      fetch(`${FIRESTORE_BASE}/settings/main`, { cache: 'no-store' }),
-    ]);
-
-    const billData = billRes.ok ? await billRes.json() : null;
-    const settingsData = settingsRes.ok ? await settingsRes.json() : null;
-
-    const fields = billData?.fields as Record<string, Record<string, unknown>> | undefined;
-    const settingsFields = settingsData?.fields as Record<string, Record<string, unknown>> | undefined;
-
-    if (!fields) return null;
-
-    return {
-      guestName: str(fields.guestName),
-      totalAmount: num(fields.totalAmount),
-      checkIn: str(fields.checkIn),
-      checkOut: str(fields.checkOut),
-      numberOfNights: num(fields.numberOfNights),
-      roomNumber: str(fields.roomNumber),
-      paymentStatus: str(fields.paymentStatus),
-      hotelName: settingsFields ? str(settingsFields.hotelName) : 'Hotel Shanti Palace',
-    };
+    const [row] = await db
+      .select({
+        guestName: bills.guestName,
+        totalAmount: bills.totalAmount,
+        numberOfNights: bills.numberOfNights,
+        paymentStatus: bills.paymentStatus,
+      })
+      .from(bills)
+      .where(eq(bills.id, id))
+      .limit(1);
+    if (!row) return null;
+    const hotel = await getHotelSettings();
+    return { ...row, hotelName: hotel?.hotelName || 'Hotel Shanti Palace' };
   } catch {
+    // Metadata is cosmetic: never break the page (or leak an error) because the database hiccuped.
     return null;
   }
 }

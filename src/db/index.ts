@@ -23,8 +23,20 @@ function createPool() {
   });
 }
 
-export const pool = globalForDb.__pgPool ?? createPool();
-if (process.env.NODE_ENV !== 'production') globalForDb.__pgPool = pool;
+function getPool() {
+  if (globalForDb.__pgPool) return globalForDb.__pgPool;
+  const created = createPool();
+  // An idle client can be dropped by the server (Neon suspends, network blips). Without a listener
+  // that 'error' event would crash the process.
+  created.on('error', (err) => {
+    console.error('[db] unexpected error on idle Postgres client:', err.message);
+  });
+  // Cache in production too so a warm serverless instance never opens a second pool.
+  globalForDb.__pgPool = created;
+  return created;
+}
+
+export const pool = getPool();
 
 export const db = drizzle(pool, { schema });
 export type Db = typeof db;

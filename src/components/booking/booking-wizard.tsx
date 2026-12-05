@@ -1,37 +1,39 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useForm, FormProvider } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { parseISO, isValid, addDays } from 'date-fns';
 
 import { BookingProgress } from './booking-progress';
 import { Step1Details } from './step-1-details';
 import { Step2RoomSelection } from './step-2-room-selection';
 import { Step3Review } from './step-3-review';
 import type { RoomCategory } from '@/lib/types';
-import { BookingFormSchema, type BookingFormData } from '@/lib/schemas';
-import { Button } from '../ui/button';
+import { createBookingFormSchema, type BookingFormData } from '@/lib/schemas';
+import { MAX_ROOMS_PER_BOOKING, parseDayParam, parseIntParam, type Pricing } from '@/lib/format';
 
-export function BookingWizard({ allRooms }: { allRooms: RoomCategory[] }) {
+const STEP_FIELDS: Record<1 | 2, (keyof BookingFormData)[]> = {
+  1: ['guestName', 'guestEmail', 'guestPhone', 'numberOfGuests', 'numberOfRooms', 'specialRequests'],
+  2: ['checkIn', 'checkOut', 'categoryId'],
+};
+
+export function BookingWizard({ allRooms, pricing }: { allRooms: RoomCategory[]; pricing: Pricing }) {
   const searchParams = useSearchParams();
   const [currentStep, setCurrentStep] = useState(1);
+  // The fully validated (trimmed, coerced) form data that step 3 shows and submits.
+  const [validated, setValidated] = useState<BookingFormData | null>(null);
 
-  const getInitialDate = (param: string | null): Date | undefined => {
-    if (!param) return undefined;
-    const date = parseISO(param);
-    return isValid(date) ? date : undefined;
-  };
+  const schema = useMemo(() => createBookingFormSchema(allRooms), [allRooms]);
 
   const methods = useForm<BookingFormData>({
-    resolver: zodResolver(BookingFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
-      checkIn: getInitialDate(searchParams.get('checkin')),
-      checkOut: getInitialDate(searchParams.get('checkout')),
-      numberOfGuests: parseInt(searchParams.get('guests') || '2', 10),
-      numberOfRooms: parseInt(searchParams.get('rooms') || '1', 10),
-      categoryId: searchParams.get('roomType') || undefined,
+      checkIn: parseDayParam(searchParams.get('checkin')),
+      checkOut: parseDayParam(searchParams.get('checkout')),
+      numberOfGuests: parseIntParam(searchParams.get('guests'), 1, 30, 2),
+      numberOfRooms: parseIntParam(searchParams.get('rooms'), 1, MAX_ROOMS_PER_BOOKING, 1),
+      categoryId: allRooms.find((r) => r.id === searchParams.get('roomType'))?.id,
       guestName: '',
       guestEmail: '',
       guestPhone: '',
@@ -39,32 +41,31 @@ export function BookingWizard({ allRooms }: { allRooms: RoomCategory[] }) {
     },
   });
 
-  const handleFillTestData = () => {
-    const today = new Date();
-    methods.reset({
-      guestName: 'Rohan Sharma',
-      guestEmail: 'rohan.sharma@example.com',
-      guestPhone: '9876543210',
-      numberOfGuests: 2,
-      numberOfRooms: 1,
-      specialRequests: 'Testing the booking system with autofilled data.',
-      checkIn: addDays(today, 2),
-      checkOut: addDays(today, 5),
-      categoryId: 'deluxe',
-    });
-  };
-
   const nextStep = async () => {
-    const fieldsToValidate: (keyof BookingFormData)[] = 
-      currentStep === 1 ? ["guestName", "guestEmail", "guestPhone", "numberOfGuests", "numberOfRooms"] :
-      currentStep === 2 ? ["checkIn", "checkOut", "categoryId"] : [];
-      
-    const isStepValid = await methods.trigger(fieldsToValidate);
-    
-    if (isStepValid) {
-        setCurrentStep((prev) => prev + 1);
+    if (currentStep === 3) return;
+    const isStepValid = await methods.trigger(STEP_FIELDS[currentStep as 1 | 2]);
+    if (!isStepValid) return;
+
+    if (currentStep === 2) {
+      // Validate everything once more and keep the parsed result for the review step.
+      const parsed = schema.safeParse(methods.getValues());
+      if (!parsed.success) {
+        let goTo: 1 | 2 = 2;
+        for (const issue of parsed.error.issues) {
+          const name = issue.path[0] as keyof BookingFormData | undefined;
+          if (!name) continue;
+          methods.setError(name, { type: 'validate', message: issue.message });
+          if (STEP_FIELDS[1].includes(name)) goTo = 1;
+        }
+        setCurrentStep(goTo);
         window.scrollTo(0, 0);
+        return;
+      }
+      setValidated(parsed.data);
     }
+
+    setCurrentStep((prev) => prev + 1);
+    window.scrollTo(0, 0);
   };
   const prevStep = () => {
     setCurrentStep((prev) => prev - 1);
@@ -74,18 +75,11 @@ export function BookingWizard({ allRooms }: { allRooms: RoomCategory[] }) {
   return (
     <FormProvider {...methods}>
       <div className="space-y-8">
-        <div className="flex justify-between items-start">
-            <div className="flex-grow">
-                <BookingProgress currentStep={currentStep} />
-            </div>
-            {process.env.NODE_ENV === 'development' && (
-              <Button variant="outline" onClick={handleFillTestData}>Fill with Test Data</Button>
-            )}
-        </div>
+        <BookingProgress currentStep={currentStep} />
         <div className="rounded-lg border bg-card text-card-foreground shadow-sm p-6 md:p-8">
-            {currentStep === 1 && <Step1Details nextStep={nextStep} />}
-            {currentStep === 2 && <Step2RoomSelection prevStep={prevStep} nextStep={nextStep} allRooms={allRooms} />}
-            {currentStep === 3 && <Step3Review prevStep={prevStep} allRooms={allRooms} />}
+            {currentStep === 1 && <Step1Details nextStep={nextStep} allRooms={allRooms} />}
+            {currentStep === 2 && <Step2RoomSelection prevStep={prevStep} nextStep={nextStep} allRooms={allRooms} pricing={pricing} />}
+            {currentStep === 3 && <Step3Review prevStep={prevStep} allRooms={allRooms} data={validated} pricing={pricing} />}
         </div>
       </div>
     </FormProvider>

@@ -20,9 +20,18 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import type { BookingFormData } from '@/lib/schemas';
 import { ArrowRight, BedDouble } from 'lucide-react';
+import type { RoomCategory } from '@/lib/types';
+import { MAX_ROOMS_PER_BOOKING, capacityFor } from '@/lib/format';
 
-export function Step1Details({ nextStep }: { nextStep: () => void }) {
+export function Step1Details({ nextStep, allRooms }: { nextStep: () => void; allRooms: RoomCategory[] }) {
   const form = useFormContext<BookingFormData>();
+
+  // Offer only party sizes the biggest room type could hold with the chosen number of rooms.
+  const numberOfRooms = Number(form.watch('numberOfRooms')) || 1;
+  const largestRoom = Math.max(1, ...allRooms.map((r) => r.maxOccupancy));
+  const maxGuests = Math.min(30, capacityFor(largestRoom, numberOfRooms));
+  const guestOptions = Array.from({ length: maxGuests }, (_, i) => i + 1);
+  const currentGuests = Math.min(Math.max(1, Number(form.watch('numberOfGuests')) || 1), maxGuests);
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); nextStep(); }} className="space-y-8">
@@ -39,7 +48,7 @@ export function Step1Details({ nextStep }: { nextStep: () => void }) {
             <FormItem>
               <FormLabel>Full Name</FormLabel>
               <FormControl>
-                <Input placeholder="e.g. Anjali Sharma" {...field} />
+                <Input autoComplete="name" maxLength={100} placeholder="e.g. Anjali Sharma" {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -52,7 +61,7 @@ export function Step1Details({ nextStep }: { nextStep: () => void }) {
             <FormItem>
               <FormLabel>Phone Number</FormLabel>
               <FormControl>
-                <Input placeholder="e.g. +91 98765 43210" {...field} />
+                <Input type="tel" autoComplete="tel" maxLength={20} placeholder="e.g. +91 98765 43210" {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -65,7 +74,7 @@ export function Step1Details({ nextStep }: { nextStep: () => void }) {
             <FormItem>
               <FormLabel>Email Address</FormLabel>
               <FormControl>
-                <Input type="email" placeholder="e.g. anjali.sharma@example.com" {...field} />
+                <Input type="email" autoComplete="email" maxLength={200} placeholder="e.g. anjali.sharma@example.com" {...field} />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -77,14 +86,14 @@ export function Step1Details({ nextStep }: { nextStep: () => void }) {
           render={({ field }) => (
             <FormItem>
               <FormLabel>Number of Guests</FormLabel>
-              <Select onValueChange={(value) => field.onChange(parseInt(value, 10))} defaultValue={String(field.value)}>
+              <Select onValueChange={(value) => field.onChange(parseInt(value, 10))} value={String(currentGuests)}>
                 <FormControl>
                   <SelectTrigger>
                     <SelectValue placeholder="Select number of guests" />
                   </SelectTrigger>
                 </FormControl>
                 <SelectContent>
-                  {[1,2,3,4,5,6,7,8].map(g => (
+                  {guestOptions.map(g => (
                     <SelectItem key={g} value={String(g)}>{g} Guest{g > 1 ? 's' : ''}</SelectItem>
                   ))}
                 </SelectContent>
@@ -99,7 +108,16 @@ export function Step1Details({ nextStep }: { nextStep: () => void }) {
           render={({ field }) => (
             <FormItem>
               <FormLabel>Number of Rooms</FormLabel>
-              <Select onValueChange={(value) => field.onChange(parseInt(value, 10))} defaultValue={String(field.value ?? 1)}>
+              <Select
+                onValueChange={(value) => {
+                  const rooms = parseInt(value, 10);
+                  field.onChange(rooms);
+                  // Keep the party size within what this many rooms can hold.
+                  const cap = Math.min(30, capacityFor(largestRoom, rooms));
+                  if ((Number(form.getValues('numberOfGuests')) || 1) > cap) form.setValue('numberOfGuests', cap);
+                }}
+                value={String(field.value ?? 1)}
+              >
                 <FormControl>
                   <SelectTrigger>
                     <BedDouble className="mr-2 h-4 w-4 text-muted-foreground" />
@@ -107,7 +125,7 @@ export function Step1Details({ nextStep }: { nextStep: () => void }) {
                   </SelectTrigger>
                 </FormControl>
                 <SelectContent>
-                  {[1,2,3,4,5].map(r => (
+                  {Array.from({ length: MAX_ROOMS_PER_BOOKING }, (_, i) => i + 1).map(r => (
                     <SelectItem key={r} value={String(r)}>{r} Room{r > 1 ? 's' : ''}</SelectItem>
                   ))}
                 </SelectContent>
@@ -127,6 +145,7 @@ export function Step1Details({ nextStep }: { nextStep: () => void }) {
                     <Textarea
                     placeholder="e.g., Ground floor preferred, anniversary celebration"
                     className="resize-none"
+                    maxLength={1000}
                     {...field}
                     />
                 </FormControl>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import QRCode from 'react-qr-code';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { admin } from '@/lib/admin-api';
+import { errorMessage, getJson, postJson } from '@/lib/api-client';
+import { useRoomCategories } from '@/hooks/use-room-categories';
 import type { Booking, Room, Guest } from '@/lib/types';
 
 async function uploadIdPhoto(file: File, guestId: string, side: 'front' | 'back'): Promise<string> {
@@ -25,7 +27,7 @@ async function uploadIdPhoto(file: File, guestId: string, side: 'front' | 'back'
     body: JSON.stringify({ guestId, side }),
   });
   if (!signRes.ok) throw new Error('Failed to get upload signature');
-  const { signature, timestamp, apiKey, cloudName, folder, publicId } = await signRes.json();
+  const { signature, timestamp, apiKey, cloudName, folder, publicId, uploadParams } = await signRes.json();
 
   const formData = new FormData();
   formData.append('file', file);
@@ -34,6 +36,8 @@ async function uploadIdPhoto(file: File, guestId: string, side: 'front' | 'back'
   formData.append('signature', signature);
   formData.append('folder', folder);
   formData.append('public_id', publicId);
+  // Signed extras (allowed formats, no overwrite) must be sent exactly as signed.
+  Object.entries((uploadParams ?? {}) as Record<string, string>).forEach(([k, v]) => formData.append(k, v));
 
   const uploadRes = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
     method: 'POST',
@@ -74,40 +78,53 @@ interface CheckInWizardProps {
 function GuestDetailsStep({
   booking,
   onNext,
+  saving,
+  maxGuests,
 }: {
   booking: BookingWithId;
   onNext: (data: GuestFormData) => void;
+  saving: boolean;
+  /** Category max occupancy × rooms, when known. */
+  maxGuests?: number;
 }) {
-  const [name, setName] = useState(booking.guestName);
-  const [phone, setPhone] = useState(booking.guestPhone);
-  const [email, setEmail] = useState(booking.guestEmail);
+  const [name, setName] = useState(booking.guestName ?? '');
+  const [phone, setPhone] = useState(booking.guestPhone ?? '');
+  const [email, setEmail] = useState(booking.guestEmail ?? '');
   const [guests, setGuests] = useState(booking.numberOfGuests);
+  const guestsInvalid = !Number.isInteger(guests) || guests < 1 || (!!maxGuests && guests > maxGuests);
   const [specialRequests, setSpecialRequests] = useState(booking.specialRequests || '');
 
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-4">
         <div>
-          <Label>Guest Name</Label>
-          <Input value={name} onChange={e => setName(e.target.value)} />
+          <Label htmlFor="ci-name">Guest Name</Label>
+          <Input id="ci-name" value={name} onChange={e => setName(e.target.value)} />
         </div>
         <div>
-          <Label>Phone</Label>
-          <Input value={phone} onChange={e => setPhone(e.target.value)} />
+          <Label htmlFor="ci-phone">Phone</Label>
+          <Input id="ci-phone" value={phone} onChange={e => setPhone(e.target.value)} />
         </div>
         <div>
-          <Label>Email</Label>
-          <Input value={email} onChange={e => setEmail(e.target.value)} type="email" />
+          <Label htmlFor="ci-email">Email (optional)</Label>
+          <Input id="ci-email" value={email} onChange={e => setEmail(e.target.value)} type="email" />
         </div>
         <div>
-          <Label>Number of Guests</Label>
+          <Label htmlFor="ci-guests">Number of Guests</Label>
           <Input
+            id="ci-guests"
             type="number"
             min={1}
-            max={booking.numberOfGuests + 2}
+            max={maxGuests || undefined}
+            step={1}
             value={guests}
-            onChange={e => setGuests(parseInt(e.target.value) || 1)}
+            onChange={e => setGuests(parseInt(e.target.value) || 0)}
           />
+          {guestsInvalid && (
+            <p className="text-xs text-destructive mt-1">
+              {maxGuests ? `Enter a whole number between 1 and ${maxGuests}.` : 'Enter a whole number of at least 1.'}
+            </p>
+          )}
         </div>
       </div>
 
@@ -143,9 +160,9 @@ function GuestDetailsStep({
       <div className="flex justify-end">
         <Button
           onClick={() => onNext({ guestName: name, guestPhone: phone, guestEmail: email, numberOfGuests: guests, specialRequests })}
-          disabled={!name.trim() || !phone.trim()}
+          disabled={!name.trim() || !phone.trim() || guestsInvalid || saving}
         >
-          Continue to ID Upload <ArrowRight className="ml-2 h-4 w-4" />
+          {saving ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...</> : <>Continue to ID Upload <ArrowRight className="ml-2 h-4 w-4" /></>}
         </Button>
       </div>
     </div>
@@ -169,7 +186,7 @@ function IdUploadStep({
   guestId: string | undefined;
   guestName: string;
   guestPhone: string;
-  guestEmail: string;
+  guestEmail: string | undefined;
   guest: GuestWithId | null;
   onNext: () => void;
   onBack: () => void;
@@ -178,7 +195,8 @@ function IdUploadStep({
   const { toast } = useToast();
 
   const [uploadMode, setUploadMode] = useState<'local' | 'qr' | null>(null);
-  const [idType, setIdType] = useState(guest?.idType || '');
+  // Older records stored 'aadhar'; the validator value is 'aadhaar'.
+  const [idType, setIdType] = useState(guest?.idType === 'aadhar' ? 'aadhaar' : guest?.idType || '');
   const [idNumber, setIdNumber] = useState(guest?.idNumber || '');
   const [idFrontFile, setIdFrontFile] = useState<File | null>(null);
   const [idBackFile, setIdBackFile] = useState<File | null>(null);
@@ -251,19 +269,38 @@ function IdUploadStep({
   const ensureGuest = async (): Promise<string | null> => {
     if (currentGuestId) return currentGuestId;
     try {
-      const guestRef = await admin.create<{ id: string }>('guests', {
-        name: guestName,
-        email: guestEmail,
-        phone: guestPhone,
-        totalStays: 0,
-        source: 'walkin',
-      });
-      await admin.update('bookings', bookingId, { guestId: guestRef.id });
-      setCurrentGuestId(guestRef.id);
-      onGuestCreated(guestRef.id);
-      return guestRef.id;
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not create guest record.' });
+      // 1) Reuse the guest profile with the same phone number instead of creating a duplicate.
+      let guestIdToLink: string | undefined;
+      try {
+        const matches = await getJson<{ id: string }[]>(`/api/admin/guests?phone=${encodeURIComponent(guestPhone.trim())}&limit=1`);
+        guestIdToLink = matches?.[0]?.id;
+      } catch { /* fall through */ }
+
+      // 2) Otherwise let the server create + link the profile for this booking (booking.guestId is read-only here).
+      if (!guestIdToLink) {
+        try {
+          await postJson(`/api/checkin/${encodeURIComponent(bookingId)}/sign`, { side: 'front', guestIndex: 0 });
+          const b = await admin.get<{ guestId?: string }>('bookings', bookingId);
+          guestIdToLink = b?.guestId;
+        } catch { /* fall through */ }
+      }
+
+      // 3) Last resort: a standalone guest profile.
+      if (!guestIdToLink) {
+        const guestRef = await admin.create<{ id: string }>('guests', {
+          name: guestName,
+          email: guestEmail || undefined,
+          phone: guestPhone.trim(),
+          totalStays: 0,
+          source: 'walkin',
+        });
+        guestIdToLink = guestRef.id;
+      }
+      setCurrentGuestId(guestIdToLink);
+      onGuestCreated(guestIdToLink);
+      return guestIdToLink;
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Could not create guest record.') });
       return null;
     }
   };
@@ -355,13 +392,14 @@ function IdUploadStep({
             <div>
               <Label>ID Type</Label>
               <select
+                aria-label="ID type"
                 value={idType}
                 onChange={e => setIdType(e.target.value)}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2"
                 disabled={idUploaded}
               >
                 <option value="">Select</option>
-                <option value="aadhar">Aadhar Card</option>
+                <option value="aadhaar">Aadhaar Card</option>
                 <option value="passport">Passport</option>
                 <option value="driving_license">Driving License</option>
                 <option value="voter_id">Voter ID</option>
@@ -370,7 +408,7 @@ function IdUploadStep({
             </div>
             <div>
               <Label>ID Number</Label>
-              <Input value={idNumber} onChange={e => setIdNumber(e.target.value)} disabled={idUploaded} />
+              <Input aria-label="ID number" value={idNumber} onChange={e => setIdNumber(e.target.value)} disabled={idUploaded} />
             </div>
           </div>
 
@@ -503,12 +541,15 @@ function RoomSelectStep({
 }) {
   const [selectedRoomId, setSelectedRoomId] = useState<string>('');
 
+  // Only active, 'available' rooms of the booked category; dirty / in-progress ones are listed but locked.
   const matchingRooms = availableRooms
-    .filter(r => r.categoryId === booking.categoryId)
+    .filter(r => r.categoryId === booking.categoryId && r.isActive !== false && r.status === 'available')
     .sort((a, b) => {
       const order: Record<string, number> = { inspected: 0, clean: 1, dirty: 2, in_progress: 3 };
       return (order[a.housekeepingStatus] ?? 4) - (order[b.housekeepingStatus] ?? 4);
     });
+
+  const isReady = (r: Room) => r.housekeepingStatus === 'clean' || r.housekeepingStatus === 'inspected';
 
   const hkBadge = (status: Room['housekeepingStatus']) => {
     switch (status) {
@@ -536,7 +577,9 @@ function RoomSelectStep({
               key={room.id}
               type="button"
               onClick={() => setSelectedRoomId(room.id)}
-              className={`w-full text-left rounded-lg border p-3 transition-colors ${
+              disabled={!isReady(room)}
+              title={isReady(room) ? undefined : 'Room is not clean yet — housekeeping must finish first'}
+              className={`w-full text-left rounded-lg border p-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                 selectedRoomId === room.id ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/40'
               }`}
             >
@@ -557,7 +600,7 @@ function RoomSelectStep({
         <Button
           onClick={() => {
             const room = matchingRooms.find(r => r.id === selectedRoomId);
-            if (room) onConfirm(room);
+            if (room && isReady(room)) onConfirm(room);
           }}
           disabled={!selectedRoomId}
         >
@@ -575,30 +618,39 @@ function PaymentStep({
   room,
   onBack,
   onConfirm,
+  isLoading,
 }: {
   booking: BookingWithId;
   room: RoomWithId;
   onBack: () => void;
   onConfirm: (paymentType: 'advance' | 'paylater', advanceAmount?: number) => void;
+  isLoading: boolean;
 }) {
   const totalPrice = booking.totalPrice;
   const [selectedType, setSelectedType] = useState<'advance' | 'paylater' | null>(null);
   const [advanceAmount, setAdvanceAmount] = useState<string>('');
+  const inFlight = useRef(false);
 
-  const handleConfirm = () => {
-    const amount = Number(advanceAmount);
-    if (selectedType === 'advance' && (!advanceAmount || amount <= 0)) {
-      return;  // Don't proceed if invalid
-    }
-    if (selectedType === 'advance') {
-      onConfirm('advance', amount);
-    } else if (selectedType === 'paylater') {
-      onConfirm('paylater', 0);
-    }
-  };
+  // Allow another attempt once the parent finished (e.g. after an error toast).
+  useEffect(() => {
+    if (!isLoading) inFlight.current = false;
+  }, [isLoading]);
 
   const advanceAmountNum = Number(advanceAmount) || 0;
-  const isAdvanceAmountValid = advanceAmount && advanceAmountNum > 0;
+  const isAdvanceAmountValid =
+    !!advanceAmount && Number.isInteger(advanceAmountNum) && advanceAmountNum > 0 && (!totalPrice || advanceAmountNum <= totalPrice);
+
+  const handleConfirm = () => {
+    if (isLoading || inFlight.current) return;
+    if (selectedType === 'advance') {
+      if (!isAdvanceAmountValid) return;
+      inFlight.current = true;
+      onConfirm('advance', advanceAmountNum);
+    } else if (selectedType === 'paylater') {
+      inFlight.current = true;
+      onConfirm('paylater');
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -666,15 +718,22 @@ function PaymentStep({
           </div>
 
           <div>
-            <Label>Advance Amount Collected (₹)</Label>
+            <Label htmlFor="ci-advance">Advance Amount Collected (₹)</Label>
             <Input
+              id="ci-advance"
               type="number"
-              min={0}
+              min={1}
+              step={1}
               max={totalPrice || undefined}
               value={advanceAmount}
               onChange={e => setAdvanceAmount(e.target.value)}
               placeholder="Enter amount"
             />
+            {!!advanceAmount && !isAdvanceAmountValid && (
+              <p className="text-xs text-destructive mt-1">
+                Enter a whole amount{totalPrice ? ` between ₹1 and ₹${totalPrice.toLocaleString('en-IN')}` : ' above ₹0'}.
+              </p>
+            )}
             {totalPrice && advanceAmountNum < totalPrice && advanceAmountNum > 0 && (
               <p className="text-xs text-muted-foreground mt-1">
                 Balance to pay at checkout: ₹{(totalPrice - advanceAmountNum).toLocaleString('en-IN')}
@@ -683,10 +742,11 @@ function PaymentStep({
           </div>
 
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => setSelectedType(null)}>
+            <Button variant="secondary" onClick={() => setSelectedType(null)} disabled={isLoading}>
               <ArrowLeft className="mr-2 h-4 w-4" /> Back
             </Button>
-            <Button onClick={handleConfirm} disabled={!isAdvanceAmountValid}>
+            <Button onClick={handleConfirm} disabled={!isAdvanceAmountValid || isLoading}>
+              {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Confirm Check-in <CheckCircle2 className="ml-2 h-4 w-4" />
             </Button>
           </div>
@@ -699,10 +759,11 @@ function PaymentStep({
           </div>
 
           <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => setSelectedType(null)}>
+            <Button variant="secondary" onClick={() => setSelectedType(null)} disabled={isLoading}>
               <ArrowLeft className="mr-2 h-4 w-4" /> Back
             </Button>
-            <Button onClick={handleConfirm}>
+            <Button onClick={handleConfirm} disabled={isLoading}>
+              {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
               Confirm Check-in <CheckCircle2 className="ml-2 h-4 w-4" />
             </Button>
           </div>
@@ -738,6 +799,9 @@ export function CheckInWizard({
   const [guest, setGuest] = useState<GuestWithId | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<RoomWithId | null>(null);
   const [savingDetails, setSavingDetails] = useState(false);
+  const { categories } = useRoomCategories();
+  const category = categories.find(c => c.id === booking.categoryId);
+  const maxGuests = category ? category.maxOccupancy * Math.max(1, booking.numberOfRooms ?? 1) : undefined;
 
   const STEPS: CheckInStep[] = ['details', 'id-upload', 'room-select', 'payment'];
 
@@ -770,21 +834,29 @@ export function CheckInWizard({
 
   // Step 1 → save edits before advancing
   const handleStep1Next = async (data: GuestFormData) => {
-    setSavingDetails(true);
-    try {
-      await admin.update('bookings', booking.id, {
-        guestName: data.guestName,
-        guestPhone: data.guestPhone,
-        guestEmail: data.guestEmail,
-        numberOfGuests: data.numberOfGuests,
-        specialRequests: data.specialRequests,
-      });
-      setCurrentBooking(b => ({ ...b, ...data }));
-    } catch {
-      toast({ variant: 'destructive', title: 'Warning', description: 'Could not save guest details update. Continuing anyway.' });
-    } finally {
-      setSavingDetails(false);
+    if (savingDetails) return;
+    // Only send what actually changed; the server rejects edits to anything else.
+    const changes: Record<string, unknown> = {};
+    if (data.guestName.trim() !== (currentBooking.guestName ?? '')) changes.guestName = data.guestName.trim();
+    if (data.guestPhone.trim() !== (currentBooking.guestPhone ?? '')) changes.guestPhone = data.guestPhone.trim();
+    const email = data.guestEmail.trim();
+    if (email !== (currentBooking.guestEmail ?? '') && email) changes.guestEmail = email;
+    if (data.numberOfGuests !== currentBooking.numberOfGuests) changes.numberOfGuests = data.numberOfGuests;
+    if (data.specialRequests !== (currentBooking.specialRequests ?? '')) changes.specialRequests = data.specialRequests;
+
+    if (Object.keys(changes).length > 0) {
+      setSavingDetails(true);
+      try {
+        await admin.update('bookings', booking.id, changes);
+      } catch (err) {
+        // A failed save blocks the wizard — the later steps must use the saved details.
+        toast({ variant: 'destructive', title: 'Could not save guest details', description: errorMessage(err, 'Please fix the details and try again.') });
+        return;
+      } finally {
+        setSavingDetails(false);
+      }
     }
+    setCurrentBooking(b => ({ ...b, ...changes } as BookingWithId));
     goNext();
   };
 
@@ -794,7 +866,7 @@ export function CheckInWizard({
   };
 
   const handlePaymentConfirm = (paymentType: 'advance' | 'paylater', advanceAmount?: number) => {
-    if (selectedRoom) onConfirm(currentBooking, selectedRoom, paymentType, advanceAmount);
+    if (selectedRoom && !isLoading) onConfirm(currentBooking, selectedRoom, paymentType, advanceAmount);
   };
 
   const handleGuestCreated = (guestId: string) => {
@@ -832,6 +904,8 @@ export function CheckInWizard({
             <GuestDetailsStep
               booking={currentBooking}
               onNext={handleStep1Next}
+              saving={savingDetails}
+              maxGuests={maxGuests}
             />
           )}
 
@@ -864,6 +938,7 @@ export function CheckInWizard({
               room={selectedRoom}
               onBack={goBack}
               onConfirm={handlePaymentConfirm}
+              isLoading={isLoading}
             />
           )}
         </div>

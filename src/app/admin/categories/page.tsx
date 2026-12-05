@@ -4,10 +4,14 @@ import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { Plus, Pencil, Trash2, LayoutGrid } from 'lucide-react';
+import { Plus, Pencil, Trash2, Download, Info } from 'lucide-react';
 
 import { admin, useAdminCollection } from '@/lib/admin-api';
-import type { RoomCategory } from '@/lib/types';
+import { errorMessage } from '@/lib/api-client';
+import { roomCategories as builtInCategories } from '@/lib/mock-data';
+import type { RoomCategory, Room } from '@/lib/types';
+import { LoadErrorAlert } from '@/components/admin/load-error-alert';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -41,7 +45,7 @@ const CategorySchema = z.object({
   basePrice: z.coerce.number().min(1, 'Price must be at least ₹1.'),
   maxOccupancy: z.coerce.number().min(1, 'Occupancy must be at least 1.'),
   amenities: z.string(), // comma-separated, split on save
-  photoUrl: z.string().url('Enter a valid image URL.').or(z.literal('')),
+  photoUrl: z.string().trim().min(1, 'A photo URL is required.').url('Enter a valid image URL (https://...).'),
   isActive: z.boolean(),
 });
 type CategoryFormData = z.infer<typeof CategorySchema>;
@@ -90,7 +94,7 @@ function CategoryFormDialog({
       basePrice: data.basePrice,
       maxOccupancy: data.maxOccupancy,
       amenities,
-      photoUrl: data.photoUrl || '',
+      photoUrl: data.photoUrl.trim(),
       isActive: data.isActive,
     };
 
@@ -105,8 +109,8 @@ function CategoryFormDialog({
       }
       form.reset();
       onOpenChange(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not save category.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Could not save category.') });
     }
   };
 
@@ -164,8 +168,8 @@ function CategoryFormDialog({
             <FormField control={form.control} name="photoUrl" render={({ field }) => (
               <FormItem>
                 <FormLabel>Photo URL</FormLabel>
-                <FormControl><Input placeholder="https://..." {...field} /></FormControl>
-                <FormDescription>Direct image URL for the category thumbnail.</FormDescription>
+                <FormControl><Input type="url" placeholder="https://..." {...field} /></FormControl>
+                <FormDescription>Required. Direct image URL shown for this category on the public website.</FormDescription>
                 <FormMessage />
               </FormItem>
             )} />
@@ -202,14 +206,58 @@ export default function CategoriesPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [editCategory, setEditCategory] = useState<CategoryWithId | null>(null);
 
-  const { data: categories, isLoading } = useAdminCollection<RoomCategory>('roomCategories');
+  const [isImporting, setIsImporting] = useState(false);
+
+  const { data: dbCategories, isLoading, error, refresh } = useAdminCollection<RoomCategory>('roomCategories');
+  const { data: rooms } = useAdminCollection<Room>('rooms');
+
+  // Until at least one category is saved, the site falls back to the built-in set.
+  const usingBuiltIns = !isLoading && !error && dbCategories !== null && dbCategories.length === 0;
+  const categories: RoomCategory[] | null = usingBuiltIns ? builtInCategories : dbCategories;
+
+  const handleImportBuiltIns = async () => {
+    setIsImporting(true);
+    try {
+      const created = await admin.createMany<RoomCategory>(
+        'roomCategories',
+        builtInCategories.map(c => ({
+          name: c.name,
+          description: c.description,
+          basePrice: c.basePrice,
+          maxOccupancy: c.maxOccupancy,
+          amenities: c.amenities,
+          photoUrl: c.photoUrl,
+          imageHint: c.imageHint,
+          gallery: c.gallery,
+          isActive: c.isActive,
+        })),
+      );
+      // The database generates new ids, so re-point rooms that still use a built-in id.
+      let repointed = 0;
+      for (const room of rooms ?? []) {
+        const builtIn = builtInCategories.find(b => b.id === room.categoryId);
+        const row = builtIn && created.find(c => c.name === builtIn.name);
+        if (row && row.id !== room.categoryId) {
+          try { await admin.update('rooms', room.id, { categoryId: row.id }); repointed++; } catch { /* reported below */ }
+        }
+      }
+      toast({
+        title: 'Categories Imported',
+        description: `${created.length} categories saved to the database${repointed ? `; ${repointed} room(s) re-linked` : ''}.`,
+      });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Could not import categories.') });
+    } finally {
+      setIsImporting(false);
+    }
+  };
 
   const handleDelete = async (cat: CategoryWithId) => {
     try {
       await admin.remove('roomCategories', cat.id);
       toast({ title: 'Category Deleted', description: `${cat.name} removed.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not delete category.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Cannot delete category', description: errorMessage(err, 'Could not delete category.') });
     }
   };
 
@@ -217,8 +265,8 @@ export default function CategoriesPage() {
     try {
       await admin.update('roomCategories', cat.id, { isActive: !cat.isActive });
       toast({ title: cat.isActive ? 'Deactivated' : 'Activated', description: `${cat.name} is now ${cat.isActive ? 'inactive' : 'active'}.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not update category.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Could not update category.') });
     }
   };
 
@@ -240,12 +288,33 @@ export default function CategoriesPage() {
         <CardHeader>
           <CardTitle>Categories</CardTitle>
           <CardDescription>
-            {(categories?.length ?? 0)} categories configured.
-            Changes here reflect immediately on the public booking page.
+            {usingBuiltIns
+              ? `${builtInCategories.length} built-in categories (not yet saved to the database).`
+              : `${categories?.length ?? 0} categories configured. Changes here appear on the public website and booking page.`}
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <Table>
+        <CardContent className="space-y-4">
+          {error && <LoadErrorAlert error={error} onRetry={() => refresh()} what="categories" />}
+
+          {usingBuiltIns && (
+            <Alert>
+              <Info className="h-4 w-4" />
+              <AlertTitle>Showing built-in categories</AlertTitle>
+              <AlertDescription className="space-y-3">
+                <p>
+                  No categories are saved in the database yet, so the website and booking forms use the built-in ones below.
+                  If you simply add a new category, the built-in ones will disappear and only your new category will be shown.
+                  Import the built-in categories first so the database becomes the single source of truth, then edit them here.
+                </p>
+                <Button size="sm" onClick={handleImportBuiltIns} disabled={isImporting}>
+                  <Download className="mr-2 h-4 w-4" />
+                  {isImporting ? 'Importing...' : 'Import built-in categories'}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {!error && (<Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
@@ -263,19 +332,10 @@ export default function CategoriesPage() {
                 </TableRow>
               ))}
 
-              {!isLoading && (!categories || categories.length === 0) && (
-                <TableRow>
-                  <TableCell colSpan={6} className="h-40 text-center text-muted-foreground">
-                    <LayoutGrid className="h-10 w-10 mx-auto mb-2 opacity-30" />
-                    No room categories yet. Create one to get started.
-                  </TableCell>
-                </TableRow>
-              )}
-
-              {categories?.map(cat => {
+              {!isLoading && categories?.map(cat => {
                 const c = cat as CategoryWithId;
                 return (
-                  <TableRow key={c.id}>
+                  <TableRow key={c.id} className={usingBuiltIns ? 'opacity-70' : undefined}>
                     <TableCell>
                       <div className="font-medium">{c.name}</div>
                       <div className="text-xs text-muted-foreground max-w-xs truncate">{c.description}</div>
@@ -298,8 +358,9 @@ export default function CategoriesPage() {
                     </TableCell>
                     <TableCell className="text-center">
                       <button
+                        disabled={usingBuiltIns}
                         onClick={() => handleToggleActive(c)}
-                        className="cursor-pointer"
+                        className="cursor-pointer disabled:cursor-default"
                         title={c.isActive ? 'Click to deactivate' : 'Click to activate'}
                       >
                         {c.isActive
@@ -310,12 +371,12 @@ export default function CategoriesPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex gap-1 justify-end">
-                        <Button size="sm" variant="ghost" onClick={() => setEditCategory(c)}>
+                        <Button size="sm" variant="ghost" aria-label={`Edit ${c.name}`} disabled={usingBuiltIns} onClick={() => setEditCategory(c)}>
                           <Pencil className="h-4 w-4" />
                         </Button>
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
-                            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive hover:bg-destructive/10">
+                            <Button size="sm" variant="ghost" aria-label={`Delete ${c.name}`} disabled={usingBuiltIns} className="text-destructive hover:text-destructive hover:bg-destructive/10">
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </AlertDialogTrigger>
@@ -323,7 +384,7 @@ export default function CategoriesPage() {
                             <AlertDialogHeader>
                               <AlertDialogTitle>Delete &quot;{c.name}&quot;?</AlertDialogTitle>
                               <AlertDialogDescription>
-                                This removes the category from Firestore. Existing bookings and rooms referencing this category will not be affected, but new bookings won&apos;t be able to select it.
+                                This permanently removes the category, and new bookings will no longer be able to select it. A category that rooms still use cannot be deleted; move or delete those rooms first, or mark the category inactive instead.
                               </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>
@@ -343,7 +404,7 @@ export default function CategoriesPage() {
                 );
               })}
             </TableBody>
-          </Table>
+          </Table>)}
         </CardContent>
       </Card>
 

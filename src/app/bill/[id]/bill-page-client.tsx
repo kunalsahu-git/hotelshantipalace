@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { format, parseISO } from 'date-fns';
-import { Printer, CheckCircle2, Clock, XCircle } from 'lucide-react';
+import { Printer, CheckCircle2, Clock, XCircle, Ban } from 'lucide-react';
 
 import { ApiError, getJson } from '@/lib/api-client';
 import { toDate } from '@/lib/utils';
+import { balanceDue, collectedAmount } from '@/lib/billing';
 import type { Bill, HotelSetting } from '@/lib/types';
 
 type PublicBill = Omit<Bill, 'bookingId' | 'guestId'>;
@@ -29,6 +30,13 @@ function PaymentStatusBadge({ status }: { status: Bill['paymentStatus'] }) {
     return (
       <span className="inline-flex items-center gap-1.5 text-yellow-700 font-semibold text-sm">
         <Clock className="h-4 w-4" /> Partial Payment
+      </span>
+    );
+  }
+  if (status === 'void') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-gray-500 font-semibold text-sm">
+        <Ban className="h-4 w-4" /> Void — this invoice is cancelled
       </span>
     );
   }
@@ -206,13 +214,13 @@ export function BillPageClient({ id }: { id: string }) {
                     ))}
                   </>
                 )}
-                {bill.discountAmount && bill.discountAmount > 0 && (
+                {(bill.discountAmount ?? 0) > 0 && (
                   <tr>
                     <td className="py-2.5 text-green-700">
                       Discount
                       {bill.discountType === 'percentage' ? ` (${bill.discountValue}%)` : ' (Fixed)'}
                     </td>
-                    <td className="py-2.5 text-right text-green-700">- {formatCurrency(bill.discountAmount)}</td>
+                    <td className="py-2.5 text-right text-green-700">- {formatCurrency(bill.discountAmount ?? 0)}</td>
                   </tr>
                 )}
               </tbody>
@@ -226,10 +234,10 @@ export function BillPageClient({ id }: { id: string }) {
               <span>Subtotal</span>
               <span>{formatCurrency(bill.subtotal)}</span>
             </div>
-            {bill.serviceChargeAmount && bill.serviceChargeAmount > 0 && (
+            {(bill.serviceChargeAmount ?? 0) > 0 && (
               <div className="flex justify-between text-gray-600 py-1">
                 <span>Service Charge ({bill.serviceChargeRate}%)</span>
-                <span>{formatCurrency(bill.serviceChargeAmount)}</span>
+                <span>{formatCurrency(bill.serviceChargeAmount ?? 0)}</span>
               </div>
             )}
             <div className="flex justify-between text-gray-600 py-1">
@@ -245,7 +253,25 @@ export function BillPageClient({ id }: { id: string }) {
               <span className="text-gray-900">Total Amount</span>
               <span className="text-gray-900">{formatCurrency(bill.totalAmount)}</span>
             </div>
+            {collectedAmount(bill) > 0 && (
+              <>
+                <div className="flex justify-between text-green-700 py-1">
+                  <span>Amount Paid{bill.advancePaid ? ` (incl. advance ${formatCurrency(bill.advancePaid)})` : ''}</span>
+                  <span>- {formatCurrency(collectedAmount(bill))}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-gray-900 py-1">
+                  <span>Balance Due</span>
+                  <span>{formatCurrency(balanceDue(bill))}</span>
+                </div>
+              </>
+            )}
           </div>
+
+          {bill.isFinal === false && bill.paymentStatus !== 'void' && (
+            <p className="mb-4 rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-800">
+              Draft invoice — the stay is still in progress, so charges may change before the final bill.
+            </p>
+          )}
 
           {/* Payment Status */}
           <div className="bg-gray-50 rounded-lg p-4 flex items-center justify-between">

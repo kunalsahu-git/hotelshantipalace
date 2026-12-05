@@ -1,10 +1,11 @@
-import Image from 'next/image';
 import Link from 'next/link';
 import { Wifi, Tv, Wind, Users } from 'lucide-react';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import type { RoomCategory } from '@/lib/types';
 import { Badge } from './ui/badge';
+import { SafeImage } from '@/components/safe-image';
+import { formatINR } from '@/lib/format';
 
 const amenityIcons: { [key: string]: React.ElementType } = {
   'Free WiFi': Wifi,
@@ -17,7 +18,7 @@ export function RoomCategoryCard({ category }: { category: RoomCategory }) {
     <Card className="overflow-hidden h-full flex flex-col shadow-md hover:shadow-xl transition-all duration-300 hover:-translate-y-1 group">
       <CardHeader className="p-0">
         <div className="relative aspect-video overflow-hidden">
-          <Image
+          <SafeImage
             src={category.photoUrl}
             alt={`Photo of ${category.name}`}
             fill
@@ -32,7 +33,7 @@ export function RoomCategoryCard({ category }: { category: RoomCategory }) {
         <CardTitle className="text-2xl mb-2">{category.name}</CardTitle>
         <div className="flex items-center gap-2 mb-4">
           <Users className="w-4 h-4 text-muted-foreground" />
-          <span className="text-sm text-muted-foreground">Up to {category.maxOccupancy} guests</span>
+          <span className="text-sm text-muted-foreground">Up to {category.maxOccupancy} guests per room</span>
         </div>
         <p className="text-muted-foreground mb-4 line-clamp-3">{category.description}</p>
         <div className="flex flex-wrap gap-2">
@@ -51,7 +52,7 @@ export function RoomCategoryCard({ category }: { category: RoomCategory }) {
         <div>
           <p className="text-sm text-muted-foreground">From</p>
           <p className="text-2xl font-bold text-primary">
-            ₹{category.basePrice.toLocaleString()}
+            {formatINR(category.basePrice)}
             <span className="text-sm font-normal text-muted-foreground">/night</span>
           </p>
         </div>

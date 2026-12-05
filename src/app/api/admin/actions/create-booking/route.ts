@@ -5,7 +5,8 @@ import { bookings, guests, rooms } from '@/db/schema';
 import { requireAdmin } from '@/lib/auth-server';
 import { badRequest, conflict, handle, json, notFound, readJson } from '@/server/http';
 import { findCategory } from '@/server/admin/shared';
-import { nightsBetween } from '@/server/hotel';
+import { hotelToday, nightsBetween } from '@/server/hotel';
+import { checkAvailability, lockCategoryInventory, unavailableMessage } from '@/server/availability';
 import { isoDay } from '@/server/validators';
 
 const input = z
@@ -21,6 +22,8 @@ const input = z
     bookingType: z.enum(['advance', 'walkin']),
     /** Check the guest straight into this room. */
     instantRoomId: z.string().min(1).optional(),
+    /** Staff override: skip the availability and occupancy checks. */
+    allowOverbooking: z.boolean().optional(),
   })
   .refine((d) => d.checkIn < d.checkOut, { message: 'Check-out must be after check-in', path: ['checkOut'] });
 
@@ -31,24 +34,48 @@ export const POST = handle(async (req: Request) => {
 
   const category = await findCategory(data.categoryId);
   if (!category) return badRequest('Unknown room category.');
+  if (data.checkIn < hotelToday()) return badRequest('Check-in date cannot be in the past.');
+  if (!data.allowOverbooking && data.numberOfGuests > category.maxOccupancy) {
+    return badRequest(
+      `${category.name} fits at most ${category.maxOccupancy} guest${category.maxOccupancy === 1 ? '' : 's'} per room.`
+    );
+  }
   const nights = nightsBetween(data.checkIn, data.checkOut);
 
   const result = await db.transaction(async (tx) => {
+    await lockCategoryInventory(tx, category.id);
+    if (!data.allowOverbooking) {
+      const availability = await checkAvailability(tx, {
+        categoryId: category.id,
+        checkIn: data.checkIn,
+        checkOut: data.checkOut,
+        rooms: 1,
+      });
+      if (!availability.ok) throw conflict(unavailableMessage(availability));
+    }
+
     let room: typeof rooms.$inferSelect | undefined;
     if (data.instantRoomId) {
       [room] = await tx.select().from(rooms).where(eq(rooms.id, data.instantRoomId)).for('update');
       if (!room || !room.isActive) throw notFound('Room not found');
+      if (room.categoryId !== category.id) {
+        throw badRequest(`Room ${room.roomNumber} is not a ${category.name} room.`);
+      }
       if (room.status === 'occupied' || room.status === 'maintenance') {
         throw conflict(`Room ${room.roomNumber} is ${room.status}. Please choose another room.`);
       }
     }
 
-    // Guest: reuse by phone number (refreshing name/email) or create a new profile.
+    // Guest: reuse by phone number, filling only what the profile is missing (never overwrite the
+    // name or blank an e-mail that is already on file), or create a new profile.
     const [existing] = await tx.select().from(guests).where(eq(guests.phone, data.guestPhone)).limit(1);
     let guestId: string;
     if (existing) {
       guestId = existing.id;
-      await tx.update(guests).set({ name: data.guestName, email: data.guestEmail }).where(eq(guests.id, guestId));
+      const fill: Partial<typeof guests.$inferInsert> = {};
+      if (!existing.name) fill.name = data.guestName;
+      if (!existing.email && data.guestEmail) fill.email = data.guestEmail;
+      if (Object.keys(fill).length) await tx.update(guests).set(fill).where(eq(guests.id, guestId));
     } else {
       const [g] = await tx
         .insert(guests)
@@ -84,7 +111,7 @@ export const POST = handle(async (req: Request) => {
     if (room) {
       await tx
         .update(rooms)
-        .set({ status: 'occupied', housekeepingStatus: 'dirty', currentBookingId: booking.id })
+        .set({ status: 'occupied', currentBookingId: booking.id })
         .where(eq(rooms.id, room.id));
     }
     return { id: booking.id, roomNumber: room?.roomNumber ?? null };

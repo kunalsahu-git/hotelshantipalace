@@ -1,14 +1,14 @@
 {
   "placeholderImages": [
     {
-      "id": "hilton-hero",
-      "description": "Hero image for the homepage, luxurious hotel with a pool at night",
+      "id": "home-hero",
+      "description": "Hero image for the homepage",
       "imageUrl": "https://images.unsplash.com/photo-1564501049412-61c2a3083791?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHw3fHxob3RlbCUyMHBvb2wlMjBuaWdodHxlbnwwfHx8fDE3NzIzMDIwNTV8MA&ixlib=rb-4.1.0&q=80&w=1080",
       "imageHint": "hotel pool night"
     },
     {
-      "id": "hilton-card",
-      "description": "Floating card image of a beachside dining setup",
+      "id": "home-card",
+      "description": "Decorative card image",
       "imageUrl": "https://images.unsplash.com/photo-1559029676-c56a5a40b957?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHw1fHxiZWFjaCUyMGRpbmluZ3xlbnwwfHx8fDE3NzIzMDIwNTV8MA&ixlib=rb-4.1.0&q=80&w=1080",
       "imageHint": "beach dining"
     },
@@ -92,19 +92,19 @@
     },
     {
       "id": "gallery-4",
-      "description": "Gallery image 4 - Spa",
+      "description": "Gallery image 4",
       "imageUrl": "https://images.unsplash.com/photo-1603077864615-538e955d1ad1?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHwzfHxob3RlbCUyMHNwYXxlbnwwfHx8fDE3NzIxMTczMTh8MA&ixlib.rb-4.1.0&q=80&w=1080",
       "imageHint": "hotel spa"
     },
     {
       "id": "gallery-5",
-      "description": "Gallery image 5 - Room View",
+      "description": "Gallery image 5",
       "imageUrl": "https://images.unsplash.com/photo-1712649160801-da5674a0fe9a?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHwxfHxyb29tJTIwdmlld3xlbnwwfHx8fDE3NzIxMTczMTh8MA&ixlib.rb-4.1.0&q=80&w=1080",
       "imageHint": "room view"
     },
     {
       "id": "gallery-6",
-      "description": "Gallery image 6 - Entrance",
+      "description": "Gallery image 6",
       "imageUrl": "https://images.unsplash.com/photo-1760538047929-fb8b00adb18b?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3NDE5ODJ8MHwxfHNlYXJjaHw5fHxob3RlbCUyMGVudHJhbmNlfGVufDB8fHx8MTc3MjExNzMxOHww&ixlib.rb-4.1.0&q=80&w=1080",
       "imageHint": "hotel entrance"
     },

@@ -116,6 +116,7 @@ export function AdminSidebar() {
           variant="ghost"
           size="icon"
           className="text-sidebar-foreground hover:bg-sidebar-accent/20"
+          aria-label="Open navigation menu"
           onClick={() => setMobileOpen(true)}
         >
           <Menu className="h-6 w-6" />

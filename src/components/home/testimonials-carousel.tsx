@@ -1,7 +1,5 @@
 'use client';
 
-import { useMemo } from 'react';
-import Autoplay from 'embla-carousel-autoplay';
 import { Star } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -13,6 +11,7 @@ import {
   CarouselPrevious,
   CarouselDots,
 } from '@/components/ui/carousel';
+import { AutoplayToggle, useCarouselAutoplay } from '@/hooks/use-carousel-autoplay';
 
 export type Testimonial = {
   name: string;
@@ -23,16 +22,20 @@ export type Testimonial = {
 };
 
 export function TestimonialsCarousel({ testimonials }: { testimonials: Testimonial[] }) {
-  const testimonialPlugin = useMemo(() => Autoplay({ delay: 7000, stopOnInteraction: true }), []);
+  const { plugins, setApi, playing, toggle, canAutoplay } = useCarouselAutoplay(7000);
 
   return (
     <Carousel
       opts={{ align: 'start', loop: true }}
-      plugins={[testimonialPlugin]}
-      onMouseEnter={testimonialPlugin.stop}
-      onMouseLeave={testimonialPlugin.reset}
+      plugins={plugins}
+      setApi={setApi}
       className="w-full"
     >
+      {canAutoplay && (
+        <div className="mb-3 flex justify-end">
+          <AutoplayToggle playing={playing} onToggle={toggle} label="testimonials slideshow" />
+        </div>
+      )}
       <CarouselContent className="-ml-4">
         {testimonials.map((testimonial, index) => (
           <CarouselItem key={index} className="pl-4 basis-[85%] md:basis-1/2 lg:basis-1/3">

@@ -18,11 +18,13 @@ import {
   LogOut,
   Wrench,
   AlertCircle,
+  AlertTriangle,
   Building,
   BedDouble,
 } from 'lucide-react';
 import { useAdminCollection } from '@/lib/admin-api';
-import { isToday, format, addDays, parseISO, differenceInDays } from 'date-fns';
+import { format, parseISO, differenceInCalendarDays } from 'date-fns';
+import { hotelDay, hotelToday, hotelDayOffset } from '@/lib/hotel-time';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { useAdmin } from '@/components/admin/admin-provider';
@@ -31,10 +33,12 @@ export default function DashboardPage() {
   const { isStaffLoading } = useAdmin();
   const canFetch = !isStaffLoading;
 
-  const { data: roomsData, isLoading: roomsLoading } = useAdminCollection<any>('rooms', { enabled: canFetch });
-  const totalRooms = roomsData?.length ?? 0;
-  const occupiedRooms = roomsData?.filter((r: any) => r.status === 'occupied').length ?? 0;
-  const availableRooms = roomsData?.filter((r: any) => r.status === 'available').length ?? 0;
+  const { data: roomsData, isLoading: roomsLoading, error: roomsError, refresh: refreshRooms } = useAdminCollection<any>('rooms', { enabled: canFetch });
+  // Same formula as Reports: only active rooms count.
+  const activeRooms = roomsData?.filter((r: any) => r.isActive) ?? [];
+  const totalRooms = activeRooms.length;
+  const occupiedRooms = activeRooms.filter((r: any) => r.status === 'occupied').length;
+  const availableRooms = activeRooms.filter((r: any) => r.status === 'available').length;
   const occupancyPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
   const { data: newEnquiries, isLoading: enquiriesLoading } = useAdminCollection<any>('enquiries', {
@@ -42,7 +46,7 @@ export default function DashboardPage() {
     enabled: canFetch,
   });
 
-  const { data: allBookings, isLoading: bookingsLoading } = useAdminCollection<any>('bookings', {
+  const { data: allBookings, isLoading: bookingsLoading, error: bookingsError, refresh: refreshBookings } = useAdminCollection<any>('bookings', {
     sort: 'createdAt',
     dir: 'desc',
     enabled: canFetch,
@@ -53,20 +57,20 @@ export default function DashboardPage() {
     const ts = b.createdAt;
     if (!ts) return false;
     const date = ts.toDate ? ts.toDate() : new Date(ts);
-    return isToday(date);
+    return !Number.isNaN(date.getTime()) && hotelDay(date) === hotelToday();
   });
 
-  const todayStr = format(new Date(), 'yyyy-MM-dd');
-  const in7DaysStr = format(addDays(new Date(), 7), 'yyyy-MM-dd');
+  const todayStr = hotelToday();
+  const in7DaysStr = hotelDayOffset(7);
 
-  // Pending arrivals: check-in is today and still reserved (not yet checked in)
+  // Pending arrivals: reserved with check-in today or earlier (earlier = overdue / possible no-show)
   const todayArrivals = (allBookings?.filter((b: any) =>
-    b.checkIn === todayStr && b.status === 'reserved'
+    b.checkIn <= todayStr && b.status === 'reserved'
   ) ?? []) as any[];
 
-  // Pending departures: check-out is today and currently checked in
+  // Pending departures: checked in with check-out today or earlier (earlier = overdue)
   const todayDepartures = (allBookings?.filter((b: any) =>
-    b.checkOut === todayStr && b.status === 'checked_in'
+    b.checkOut <= todayStr && b.status === 'checked_in'
   ) ?? []) as any[];
 
   // Already checked in today
@@ -85,6 +89,8 @@ export default function DashboardPage() {
   ) ?? []) as any[]).sort((a: any, b: any) => a.checkIn.localeCompare(b.checkIn));
 
   const isLoading = roomsLoading || enquiriesLoading || bookingsLoading || isStaffLoading;
+  const loadError = bookingsError || roomsError;
+  const retry = () => { void refreshBookings(); void refreshRooms(); };
 
   const StatCard = ({ title, value, icon: Icon, description, loading, delay = 0 }: any) => (
     <Card
@@ -120,6 +126,17 @@ export default function DashboardPage() {
         </Button>
       </div>
       
+      {loadError && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>Could not load dashboard data</AlertTitle>
+          <AlertDescription className="flex items-center justify-between gap-4">
+            <span>{loadError.message || 'Something went wrong.'} Figures below may be incomplete.</span>
+            <Button variant="outline" size="sm" onClick={retry}>Retry</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* New Enquiries Alert */}
       {!enquiriesLoading && newEnquiries && newEnquiries.length > 0 && (
          <Alert className="bg-primary/5 border-primary/20 animate-scale-in">
@@ -137,7 +154,7 @@ export default function DashboardPage() {
       {/* Top Stat Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5 animate-fade-in">
         <StatCard
-          title="Total Rooms"
+          title="Active Rooms"
           value={totalRooms}
           icon={Building}
           loading={isLoading}
@@ -152,7 +169,7 @@ export default function DashboardPage() {
           delay={75}
         />
         <StatCard
-          title="Occupied Today"
+          title="Occupied Now"
           value={occupiedRooms}
           icon={Bed}
           loading={isLoading}
@@ -194,13 +211,13 @@ export default function DashboardPage() {
                 </Link>
               </Button>
               <Button asChild variant="outline" size="lg" className="h-20 flex-col gap-2">
-                <Link href="/admin/bookings">
+                <Link href="/admin/checkin">
                   <LogIn className="h-6 w-6" />
                   Check-In Guest
                 </Link>
               </Button>
                <Button asChild variant="outline" size="lg" className="h-20 flex-col gap-2">
-                <Link href="/admin/bookings">
+                <Link href="/admin/checkin">
                   <LogOut className="h-6 w-6" />
                   Check-Out Guest
                 </Link>
@@ -222,7 +239,9 @@ export default function DashboardPage() {
             <CardTitle>Today&apos;s Activity</CardTitle>
           </CardHeader>
           <CardContent className="space-y-5">
-            {bookingsLoading ? (
+            {bookingsError ? (
+              <p className="text-sm text-destructive text-center py-4">Could not load today&apos;s activity.</p>
+            ) : bookingsLoading ? (
               <div className="space-y-2">
                 {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}
               </div>
@@ -242,7 +261,10 @@ export default function DashboardPage() {
                       {todayArrivals.map((b: any) => (
                         <div key={b.id} className="flex items-center justify-between py-1.5 border-b last:border-0">
                           <div>
-                            <p className="text-sm font-medium">{b.guestName}</p>
+                            <p className="text-sm font-medium">
+                              {b.guestName}
+                              {b.checkIn < todayStr && <Badge variant="destructive" className="ml-2">Overdue</Badge>}
+                            </p>
                             <p className="text-xs text-muted-foreground">
                               {b.categoryName}{b.numberOfGuests ? ` · ${b.numberOfGuests} guest${b.numberOfGuests > 1 ? 's' : ''}` : ''}
                               {' · '}{b.numberOfNights} night{b.numberOfNights > 1 ? 's' : ''}
@@ -271,7 +293,10 @@ export default function DashboardPage() {
                       {todayDepartures.map((b: any) => (
                         <div key={b.id} className="flex items-center justify-between py-1.5 border-b last:border-0">
                           <div>
-                            <p className="text-sm font-medium">{b.guestName}</p>
+                            <p className="text-sm font-medium">
+                              {b.guestName}
+                              {b.checkOut < todayStr && <Badge variant="destructive" className="ml-2">Overdue</Badge>}
+                            </p>
                             <p className="text-xs text-muted-foreground">
                               {b.roomNumber ? `Room ${b.roomNumber}` : b.categoryName}
                               {' · '}{b.numberOfNights} night{b.numberOfNights > 1 ? 's' : ''}
@@ -328,6 +353,8 @@ export default function DashboardPage() {
               <div className="space-y-2">
                 {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
               </div>
+            ) : bookingsError ? (
+              <p className="text-sm text-destructive text-center py-6">Could not load bookings.</p>
             ) : upcomingBookings.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-6">
                 No upcoming reservations in the next 7 days.
@@ -335,7 +362,7 @@ export default function DashboardPage() {
             ) : (
               <div className="space-y-1">
                 {upcomingBookings.map((b: any) => {
-                  const daysUntil = differenceInDays(parseISO(b.checkIn), new Date());
+                  const daysUntil = differenceInCalendarDays(parseISO(b.checkIn), parseISO(todayStr));
                   return (
                     <div key={b.id} className="flex items-center justify-between py-2 border-b last:border-0">
                       <div className="min-w-0 flex-1">

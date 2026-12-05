@@ -1,9 +1,11 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { Bed, MapPin, UtensilsCrossed } from 'lucide-react';
+import type { Metadata } from 'next';
+import { Bed, MapPin, ConciergeBell } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BookingBar } from '@/components/booking-bar';
-import { roomCategories } from '@/lib/mock-data';
+import { getPublicCategories, getPublicContact, siteUrl } from '@/lib/public-site';
+import { formatClockTime, formatINR } from '@/lib/format';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
 import { LotusIcon } from '@/components/icons/lotus-icon';
 import { AnimateIn } from '@/components/animate-in';
@@ -15,7 +17,7 @@ import { TestimonialsCarousel } from '@/components/home/testimonials-carousel';
 import { GallerySection } from '@/components/home/gallery-section';
 import { FaqAccordion } from '@/components/home/faq-accordion';
 
-const heroImage = PlaceHolderImages.find((img) => img.id === 'hilton-hero');
+const heroImage = PlaceHolderImages.find((img) => img.id === 'home-hero');
 const testimonialImages = {
   t1: PlaceHolderImages.find((img) => img.id === 'testimonial-1'),
   t2: PlaceHolderImages.find((img) => img.id === 'testimonial-2'),
@@ -34,7 +36,7 @@ const features = [
     description: 'Rest and recharge in our well-appointed, cozy rooms.',
   },
   {
-    icon: UtensilsCrossed,
+    icon: ConciergeBell,
     title: 'Quality Service',
     description: 'Our dedicated staff is here to cater to your every need.',
   },
@@ -69,18 +71,18 @@ const testimonials = [
   },
 ];
 
-const faqs = [
+const baseFaqs = [
   {
     question: "What makes your hotel unique?",
     answer: "Hotel Shanti Palace is crafted with a focus on tranquility and personalized service. Our serene design, elite craftsmanship, and location in a peaceful area ensure a luxurious and restful experience away from the city's hustle.",
   },
   {
     question: "Do you offer customization options for stays?",
-    answer: "Yes, we are happy to help you customize your stay for special occasions like anniversaries or birthdays. We can arrange for decorations, cakes, or other special requests. Please contact our concierge service to learn more.",
+    answer: "Yes, we are happy to help you customize your stay for special occasions like anniversaries or birthdays. We can arrange for decorations, cakes, or other special requests. Please contact us to learn more.",
   },
   {
     question: "What amenities are included with the rooms?",
-    answer: "All our rooms include complimentary high-speed Wi-Fi, a flat-screen TV, premium toiletries, and daily housekeeping. Deluxe rooms and suites offer additional amenities such as a mini-bar, a coffee machine, and access to our exclusive lounge.",
+    answer: "Amenities depend on the room type and are listed on each room's page. They typically include free WiFi, a flat-screen TV and, in most room types, air conditioning. If you need something specific, please contact us before booking.",
   },
   {
     question: "How can I book a stay or schedule a visit?",
@@ -88,7 +90,59 @@ const faqs = [
   },
 ];
 
-export default function Home() {
+export const revalidate = 60;
+
+const HOME_TITLE = 'Hotel Shanti Palace | Discover The Peace';
+const HOME_DESCRIPTION =
+  'A peaceful place to stay. Choose your room at Hotel Shanti Palace, send a booking request online and pay at the hotel.';
+
+export const metadata: Metadata = {
+  title: { absolute: HOME_TITLE },
+  description: HOME_DESCRIPTION,
+  alternates: { canonical: '/' },
+  openGraph: { title: HOME_TITLE, description: HOME_DESCRIPTION, url: '/' },
+};
+
+export default async function Home() {
+  const [roomCategories, contact] = await Promise.all([getPublicCategories(), getPublicContact()]);
+  const checkInLabel = formatClockTime(contact.checkInTime);
+  const checkOutLabel = formatClockTime(contact.checkOutTime);
+
+  const faqs = [
+    ...baseFaqs,
+    {
+      question: 'Do I need to pay online?',
+      answer:
+        'No. Booking on this website sends us a request, and you pay at the hotel during check-in or check-out. Our team confirms your request with you first.',
+    },
+    ...(checkInLabel || checkOutLabel
+      ? [
+          {
+            question: 'What are the check-in and check-out times?',
+            answer: `${checkInLabel ? `Check-in is from ${checkInLabel}. ` : ''}${checkOutLabel ? `Check-out is by ${checkOutLabel}. ` : ''}A valid government-issued photo ID is required at check-in.`,
+          },
+        ]
+      : []),
+  ];
+
+  const prices = roomCategories.map((c) => c.basePrice).filter((n) => Number.isFinite(n));
+  const jsonLd: Record<string, unknown> = {
+    '@context': 'https://schema.org',
+    '@type': 'Hotel',
+    name: contact.name,
+    url: siteUrl(),
+    ...(contact.phone && { telephone: contact.phone }),
+    ...(contact.email && { email: contact.email }),
+    ...(contact.address && { address: { '@type': 'PostalAddress', streetAddress: contact.address, addressCountry: 'IN' } }),
+    ...(contact.checkInTime && { checkinTime: contact.checkInTime }),
+    ...(contact.checkOutTime && { checkoutTime: contact.checkOutTime }),
+    ...(prices.length > 0 && {
+      priceRange: Math.min(...prices) === Math.max(...prices)
+        ? formatINR(prices[0])
+        : `${formatINR(Math.min(...prices))} - ${formatINR(Math.max(...prices))}`,
+    }),
+  };
+
   const galleryImages = Array.from({ length: 18 }, (_, i) =>
     PlaceHolderImages.find((p) => p.id === `gallery-${i + 1}`)
   );
@@ -96,12 +150,16 @@ export default function Home() {
 
   return (
     <div className="flex flex-col">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
+      />
       {/* Hero Section */}
       <section className="relative min-h-[90svh] w-full flex items-center pb-48">
         {heroImage && (
           <Image
             src={heroImage.imageUrl}
-            alt="Luxurious and peaceful hotel with a pool"
+            alt="Hotel Shanti Palace"
             fill
             className="object-cover"
             priority
@@ -134,14 +192,16 @@ export default function Home() {
             </div>
         </div>
 
-        <div className="absolute bottom-48 right-12 z-10 w-72 hidden lg:block">
-          <HeroRoomCarousel rooms={roomCategories} />
-        </div>
+        {roomCategories.length > 0 && (
+          <div className="absolute bottom-48 right-12 z-10 w-72 hidden lg:block">
+            <HeroRoomCarousel rooms={roomCategories} />
+          </div>
+        )}
       </section>
 
       {/* Quick Booking Bar */}
       <div className="-mt-32 relative z-20 container px-4">
-        <BookingBar />
+        <BookingBar categories={roomCategories} />
       </div>
 
       {/* Ad Banner Section */}
@@ -331,7 +391,7 @@ export default function Home() {
                 <div className="relative rounded-2xl overflow-hidden shadow-lg aspect-[4/3] mt-8">
                   <Image
                     src={faqImage.imageUrl}
-                    alt={faqImage.description}
+                    alt="A guest room at Hotel Shanti Palace"
                     fill
                     className="object-cover"
                     sizes="(max-width: 1024px) 100vw, 50vw"

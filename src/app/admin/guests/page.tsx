@@ -2,17 +2,19 @@
 
 import { useState, useMemo, useEffect } from 'react';
 import { format } from 'date-fns';
-import { Plus, Pencil, Trash2, Users, Search } from 'lucide-react';
+import { Plus, Pencil, Trash2, Users, AlertTriangle } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 
 import { admin, useAdminCollection } from '@/lib/admin-api';
+import { errorMessage } from '@/lib/api-client';
 import { toDate } from '@/lib/utils';
 import type { Guest } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -38,8 +40,9 @@ import { TablePagination } from '@/components/admin/table-pagination';
 
 const GuestSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters.'),
-  phone: z.string().min(10, 'Enter a valid phone number.'),
-  email: z.string().email('Enter a valid email.'),
+  // Legacy guests may have short / odd phone numbers, so only require something non-empty.
+  phone: z.string().trim().min(5, 'Enter a valid phone number.'),
+  email: z.string().trim().email('Enter a valid email.').optional().or(z.literal('')),
   idType: z.string().optional(),
   idNumber: z.string().optional(),
   address: z.string().optional(),
@@ -88,12 +91,14 @@ function GuestFormDialog({
 
   const onSubmit = async (data: GuestFormData) => {
     try {
+      const email = data.email?.trim() || undefined;
       if (existing) {
-        await admin.update('guests', existing.id, { ...data });
+        await admin.update('guests', existing.id, { ...data, email });
         toast({ title: 'Guest Updated', description: `${data.name}'s profile has been updated.` });
       } else {
         await admin.create('guests', {
           ...data,
+          email,
           totalStays: 0,
           source: 'walkin',
         });
@@ -101,8 +106,8 @@ function GuestFormDialog({
       }
       form.reset();
       onOpenChange(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to save guest.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to save guest.') });
     }
   };
 
@@ -142,7 +147,7 @@ function GuestFormDialog({
                 name="email"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Email</FormLabel>
+                    <FormLabel>Email (optional)</FormLabel>
                     <FormControl><Input type="email" placeholder="Email address" {...field} /></FormControl>
                     <FormMessage />
                   </FormItem>
@@ -224,7 +229,7 @@ export default function GuestsPage() {
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'website' | 'walkin'>('all');
 
-  const { data: guests, isLoading } = useAdminCollection<Guest>('guests', { sort: 'createdAt', dir: 'desc' });
+  const { data: guests, isLoading, error, refresh } = useAdminCollection<Guest>('guests', { sort: 'createdAt', dir: 'desc' });
 
   const filteredGuests = useMemo(() => {
     let result = (guests ?? []) as GuestWithId[];
@@ -232,15 +237,15 @@ export default function GuestsPage() {
     if (search) {
       const q = search.toLowerCase();
       result = result.filter(g =>
-        g.name.toLowerCase().includes(q) ||
-        g.email.toLowerCase().includes(q) ||
-        g.phone.includes(q)
+        (g.name ?? '').toLowerCase().includes(q) ||
+        (g.email ?? '').toLowerCase().includes(q) ||
+        (g.phone ?? '').includes(q)
       );
     }
     return result;
   }, [guests, sourceFilter, search]);
 
-  const { page, setPage, pageSize, setPageSize, paginatedItems: pageGuests, totalItems, totalPages, showPagination } = usePagination(filteredGuests);
+  const { page, setPage, pageSize, setPageSize, paginatedItems: pageGuests, totalItems, totalPages, showPagination } = usePagination(filteredGuests, 25, `${search}|${sourceFilter}`);
 
   const handleEdit = (guest: GuestWithId) => {
     setEditingGuest(guest);
@@ -256,8 +261,8 @@ export default function GuestsPage() {
     try {
       await admin.remove('guests', id);
       toast({ title: 'Guest Removed', description: `${name} has been removed from the directory.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to remove guest.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Could not remove guest', description: errorMessage(err, 'Failed to remove guest.') });
     }
   };
 
@@ -270,6 +275,17 @@ export default function GuestsPage() {
         </Button>
       </div>
 
+      {error && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>Could not load guests</AlertTitle>
+          <AlertDescription className="flex items-center justify-between gap-4">
+            <span>{error.message || 'Something went wrong.'}</span>
+            <Button variant="outline" size="sm" onClick={() => void refresh()}>Retry</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Guest Directory</CardTitle>
@@ -280,12 +296,13 @@ export default function GuestsPage() {
           <div className="flex flex-wrap gap-2 mb-4">
             <Input
               placeholder="Search name, email, phone..."
+              aria-label="Search guests"
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="h-8 w-64"
             />
             <Select value={sourceFilter} onValueChange={v => { setSourceFilter(v as 'all' | 'website' | 'walkin'); setPage(1); }}>
-              <SelectTrigger className="h-8 w-36">
+              <SelectTrigger className="h-8 w-36" aria-label="Filter by source">
                 <SelectValue placeholder="Source" />
               </SelectTrigger>
               <SelectContent>
@@ -317,7 +334,7 @@ export default function GuestsPage() {
                 <TableRow key={i}><TableCell colSpan={7}><Skeleton className="h-8 w-full" /></TableCell></TableRow>
               ))}
 
-              {!isLoading && filteredGuests.length === 0 && (
+              {!isLoading && !error && filteredGuests.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
                     <Users className="h-10 w-10 mx-auto mb-2 opacity-30" />
@@ -331,7 +348,7 @@ export default function GuestsPage() {
                   <TableRow key={g.id}>
                     <TableCell>
                       <div className="font-medium">{g.name}</div>
-                      <div className="text-xs text-muted-foreground">{g.email}</div>
+                      <div className="text-xs text-muted-foreground">{g.email || 'No email'}</div>
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-sm">{g.phone}</TableCell>
                     <TableCell className="hidden lg:table-cell text-sm">{g.nationality || '—'}</TableCell>
@@ -346,12 +363,12 @@ export default function GuestsPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex gap-1 justify-end">
-                        <Button size="sm" variant="ghost" onClick={() => handleEdit(g)}>
+                        <Button size="sm" variant="ghost" onClick={() => handleEdit(g)} aria-label={`Edit ${g.name}`} title="Edit guest">
                           <Pencil className="h-4 w-4" />
                         </Button>
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
-                            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive hover:bg-destructive/10">
+                            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive hover:bg-destructive/10" aria-label={`Remove ${g.name}`} title="Remove guest">
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </AlertDialogTrigger>
@@ -359,7 +376,8 @@ export default function GuestsPage() {
                             <AlertDialogHeader>
                               <AlertDialogTitle>Remove Guest?</AlertDialogTitle>
                               <AlertDialogDescription>
-                                This will permanently remove {g.name} from the guest directory.
+                                This will permanently remove {g.name} from the guest directory. Guests who are linked to
+                                bookings or bills cannot be removed — in that case you will see a message and nothing is deleted.
                               </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>

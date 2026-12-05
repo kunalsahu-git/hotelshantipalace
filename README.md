@@ -71,6 +71,6 @@ Notes for production:
 - `src/lib/auth*.ts` — Better Auth setup (server, client, route guard)
 - `scripts` — admin creation, seeding, Firestore migration
 
-## Leftover Firebase files
+## Old Firebase setup
 
-`firebase.json`, `firestore.rules`, `.firebaserc` and `apphosting.yaml` are from the old setup. Keep them until the data has been copied and the site is live on the new stack, then delete them.
+The Firebase config files (`firebase.json`, `firestore.rules`, `.firebaserc`, `apphosting.yaml`) were removed. After the cutover, also revoke the Firebase service-account keys and delete `service-account.json` and `firestore-export/` from your machine, and lock down or delete the old Firebase project (its Firestore rules may still accept public writes).

@@ -1,8 +1,10 @@
 'use client';
 
-import { format } from 'date-fns';
 import { admin, useAdminCollection } from '@/lib/admin-api';
-import type { Room, Booking } from '@/lib/types';
+import { errorMessage } from '@/lib/api-client';
+import { hotelToday } from '@/lib/hotel-time';
+import { LoadErrorAlert } from '@/components/admin/load-error-alert';
+import type { Room, Booking, MaintenanceTicket } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -53,29 +55,54 @@ const roomStatusColors: Record<Room['status'], string> = {
   dirty: 'bg-yellow-500',
 };
 
-function RoomCard({ room, urgent }: { room: Room & { id: string }; urgent?: boolean }) {
+function RoomCard({
+  room,
+  urgent,
+  holdReason,
+}: {
+  room: Room & { id: string };
+  urgent?: boolean;
+  /** Why this room must not be released to 'available' yet (guest in room, open ticket, unknown). */
+  holdReason: string | null;
+}) {
   const { toast } = useToast();
   const [isUpdating, setIsUpdating] = useState(false);
   const config = statusConfig[room.housekeepingStatus];
   const Icon = config.icon;
 
-  const handleAdvance = async () => {
-    if (!config.next) return;
+  // A room that was marked dirty (status 'dirty') but whose cleaning is already done would otherwise stay stuck.
+  const awaitingRelease = room.status === 'dirty' && (room.housekeepingStatus === 'clean' || room.housekeepingStatus === 'inspected');
+  const canRelease = !holdReason;
+
+  const send = async (patch: Record<string, unknown>, successTitle: string) => {
     setIsUpdating(true);
     try {
-      await admin.update('rooms', room.id, {
-        housekeepingStatus: config.next,
-        // Only restore status to 'available' when finishing a clean cycle on a dirty room.
-        // Don't override if room is occupied, reserved, or in maintenance.
-        ...(config.next === 'clean' && room.status === 'dirty' ? { status: 'available' } : {}),
-      });
-      toast({ title: `Room ${room.roomNumber} → ${statusConfig[config.next].label}` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Update failed', description: 'Try again.' });
+      await admin.update('rooms', room.id, patch);
+      toast({ title: successTitle });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Update failed', description: errorMessage(err, 'Try again.') });
     } finally {
       setIsUpdating(false);
     }
   };
+
+  const handleAdvance = async () => {
+    if (!config.next) return;
+    // Finishing a clean cycle on a dirty room makes it available again, but only when nobody is in it
+    // and no maintenance ticket is still open. The server keeps housekeepingStatus in step with status.
+    const release = room.status === 'dirty' && config.next === 'clean' && canRelease;
+    await send(
+      release
+        ? { status: 'available', housekeepingStatus: 'clean' }
+        : { housekeepingStatus: config.next },
+      release
+        ? `Room ${room.roomNumber} is clean and available`
+        : `Room ${room.roomNumber} → ${statusConfig[config.next].label}`,
+    );
+  };
+
+  const handleRelease = () =>
+    send({ status: 'available', housekeepingStatus: room.housekeepingStatus }, `Room ${room.roomNumber} is available`);
 
   return (
     <Card className={cn('border-2 transition-all', config.color, urgent && 'ring-2 ring-orange-400')}>
@@ -86,7 +113,7 @@ function RoomCard({ room, urgent }: { room: Room & { id: string }; urgent?: bool
             <p className="text-xs opacity-70">{room.floor} · {room.categoryName}</p>
           </div>
           <div className="flex flex-col items-end gap-1">
-            <span className={cn('h-2.5 w-2.5 rounded-full', roomStatusColors[room.status])} title={room.status} />
+            <span className={cn('h-2.5 w-2.5 rounded-full', roomStatusColors[room.status])} title={room.status} role="img" aria-label={`Room status: ${room.status}`} />
             <Icon className="h-6 w-6 opacity-60" />
           </div>
         </div>
@@ -96,7 +123,21 @@ function RoomCard({ room, urgent }: { room: Room & { id: string }; urgent?: bool
           </div>
         )}
         <p className="text-sm font-semibold mb-3">{config.label}</p>
-        {config.next && (
+        {awaitingRelease && (
+          <>
+            <p className="text-[11px] mb-2 opacity-80">
+              {holdReason ?? 'Cleaned, but still marked dirty in room status.'}
+            </p>
+            <Button size="sm" variant="secondary" className="w-full" onClick={handleRelease} disabled={isUpdating || !canRelease}>
+              <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+              {isUpdating ? 'Updating...' : 'Mark Available'}
+            </Button>
+          </>
+        )}
+        {!awaitingRelease && room.status === 'dirty' && config.next === 'clean' && holdReason && (
+          <p className="text-[11px] mb-2 opacity-80">{holdReason} The room stays unavailable after cleaning.</p>
+        )}
+        {config.next && !awaitingRelease && (
           <Button
             size="sm"
             variant="secondary"
@@ -108,7 +149,7 @@ function RoomCard({ room, urgent }: { room: Room & { id: string }; urgent?: bool
             {isUpdating ? 'Updating...' : config.nextLabel}
           </Button>
         )}
-        {!config.next && (
+        {!config.next && !awaitingRelease && (
           <p className="text-xs text-center opacity-60 py-1">Ready for guest</p>
         )}
       </CardContent>
@@ -119,16 +160,30 @@ function RoomCard({ room, urgent }: { room: Room & { id: string }; urgent?: bool
 export default function HousekeepingPage() {
   const [filter, setFilter] = useState<HKStatus | 'all'>('all');
 
-  const { data: rooms, isLoading } = useAdminCollection<Room>('rooms');
+  const { data: rooms, isLoading, error, refresh } = useAdminCollection<Room>('rooms');
+  const today = hotelToday();
+  const openTickets = useAdminCollection<MaintenanceTicket>('maintenanceTickets', { where: { status: 'open' } });
+  const activeTickets = useAdminCollection<MaintenanceTicket>('maintenanceTickets', { where: { status: 'in_progress' } });
+  const ticketsKnown = !openTickets.error && !activeTickets.error && openTickets.data !== null && activeTickets.data !== null;
+  const roomsWithOpenTickets = useMemo(
+    () => new Set([...(openTickets.data ?? []), ...(activeTickets.data ?? [])].map(t => t.roomId)),
+    [openTickets.data, activeTickets.data],
+  );
+
+  const holdReasonFor = (r: Room): string | null => {
+    if (r.currentBookingId) return 'A guest is still assigned to this room.';
+    if (!ticketsKnown) return 'Maintenance tickets could not be checked.';
+    if (roomsWithOpenTickets.has(r.id)) return 'There is an open maintenance ticket for this room.';
+    return null;
+  };
   // Only today's arrivals matter here, so don't pull the whole booking history.
   const { data: bookings } = useAdminCollection<Booking>('bookings', {
-    where: { checkIn: format(new Date(), 'yyyy-MM-dd'), status: 'reserved' },
+    where: { checkIn: today, status: 'reserved' },
   });
 
   // Set of room IDs that have a guest arriving today and are not yet inspected
   const urgentRoomIds = useMemo(() => {
-    const todayStr = format(new Date(), 'yyyy-MM-dd');
-    const arrivingToday = bookings?.filter(b => b.checkIn === todayStr && b.status === 'reserved') ?? [];
+    const arrivingToday = bookings?.filter(b => b.checkIn === today && b.status === 'reserved') ?? [];
     const arrivingCategoryIds = new Set(arrivingToday.map(b => b.categoryId));
     return new Set(
       rooms
@@ -139,7 +194,7 @@ export default function HousekeepingPage() {
         )
         .map(r => (r as Room & { id: string }).id) ?? []
     );
-  }, [bookings, rooms]);
+  }, [bookings, rooms, today]);
 
   const counts = {
     dirty: rooms?.filter(r => r.housekeepingStatus === 'dirty').length ?? 0,
@@ -224,19 +279,21 @@ export default function HousekeepingPage() {
         </div>
       )}
 
-      {isLoading ? (
+      {error && <LoadErrorAlert error={error} onRetry={() => refresh()} what="rooms" />}
+
+      {error ? null : isLoading ? (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {[...Array(10)].map((_, i) => <Skeleton key={i} className="h-36" />)}
         </div>
       ) : displayRooms.length === 0 ? (
         <div className="text-center py-16 text-muted-foreground">
           <Sparkles className="h-12 w-12 mx-auto mb-3 opacity-30" />
-          <p>No rooms match this filter.</p>
+          <p>{(rooms?.length ?? 0) === 0 ? 'No rooms have been added yet.' : 'No rooms match this filter.'}</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {displayRooms.map(room => (
-            <RoomCard key={room.id} room={room} urgent={urgentRoomIds.has(room.id)} />
+            <RoomCard key={room.id} room={room} urgent={urgentRoomIds.has(room.id)} holdReason={holdReasonFor(room)} />
           ))}
         </div>
       )}

@@ -9,6 +9,8 @@ import * as z from 'zod';
 
 import { admin, useAdminCollection } from '@/lib/admin-api';
 import { toDate } from '@/lib/utils';
+import { errorMessage } from '@/lib/api-client';
+import { LoadErrorAlert } from '@/components/admin/load-error-alert';
 import type { MaintenanceTicket, Room } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,7 +31,6 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { useAdmin } from '@/components/admin/admin-provider';
 import { usePagination } from '@/hooks/use-pagination';
 import { TablePagination } from '@/components/admin/table-pagination';
 
@@ -55,7 +56,6 @@ function PriorityBadge({ priority }: { priority: MaintenanceTicket['priority'] }
 
 function NewTicketDialog({ rooms }: { rooms: (Room & { id: string })[] }) {
   const [open, setOpen] = useState(false);
-  const { user } = useAdmin();
   const { toast } = useToast();
 
   const form = useForm<TicketFormData>({
@@ -68,20 +68,18 @@ function NewTicketDialog({ rooms }: { rooms: (Room & { id: string })[] }) {
     if (!room) return;
 
     try {
-      await admin.create('maintenanceTickets', {
+      // The server fills in room number, raised-by and status.
+      await admin.createTicket({
         roomId: room.id,
-        roomNumber: room.roomNumber,
         title: data.title,
         description: data.description,
         priority: data.priority,
-        status: 'open',
-        raisedBy: user?.name ?? 'Admin',
       });
       toast({ title: 'Ticket Raised', description: `Maintenance ticket for Room ${room.roomNumber} created.` });
       form.reset();
       setOpen(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to create ticket.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Could not raise ticket', description: errorMessage(err, 'Failed to create ticket.') });
     }
   };
 
@@ -107,7 +105,7 @@ function NewTicketDialog({ rooms }: { rooms: (Room & { id: string })[] }) {
                       <SelectTrigger><SelectValue placeholder="Select a room" /></SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {rooms.map(r => (
+                      {rooms.filter(r => r.isActive).map(r => (
                         <SelectItem key={r.id} value={r.id}>
                           Room {r.roomNumber} — {r.categoryName} ({r.floor})
                         </SelectItem>
@@ -180,17 +178,29 @@ export default function MaintenancePage() {
   const [statusFilter, setStatusFilter] = useState<MaintenanceTicket['status'] | 'all'>('all');
   const [priorityFilter, setPriorityFilter] = useState<MaintenanceTicket['priority'] | 'all'>('all');
 
-  const { data: tickets, isLoading } = useAdminCollection<MaintenanceTicket>('maintenanceTickets', { sort: 'raisedAt', dir: 'desc' });
+  const { data: tickets, isLoading, error, refresh } = useAdminCollection<MaintenanceTicket>('maintenanceTickets', { sort: 'raisedAt', dir: 'desc' });
   const { data: rooms } = useAdminCollection<Room>('rooms');
 
   const handleStatusChange = async (ticket: MaintenanceTicket & { id: string }, newStatus: MaintenanceTicket['status']) => {
     setLoadingId(ticket.id);
     try {
       // Resolving also frees the room (if it is still in maintenance) — done together on the server.
-      await admin.setTicketStatus(ticket.id, newStatus);
-      toast({ title: newStatus === 'in_progress' ? 'Ticket started.' : 'Ticket resolved — room set to available.' });
-    } catch {
-      toast({ variant: 'destructive', title: 'Update failed.' });
+      const res = await admin.setTicketStatus(ticket.id, newStatus);
+      if (newStatus === 'in_progress') {
+        toast({ title: 'Ticket started.' });
+      } else if (res.roomFreed) {
+        toast({
+          title: 'Ticket resolved',
+          description: `Room ${ticket.roomNumber} is set to dirty and needs housekeeping before it can be sold again.`,
+        });
+      } else {
+        toast({
+          title: 'Ticket resolved',
+          description: `Room ${ticket.roomNumber} still has other open tickets, so its status was not changed.`,
+        });
+      }
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Update failed', description: errorMessage(err, 'Please try again.') });
     } finally {
       setLoadingId(null);
     }
@@ -222,6 +232,8 @@ export default function MaintenancePage() {
         <h1 className="text-3xl font-bold">Maintenance</h1>
         <NewTicketDialog rooms={(rooms as (Room & { id: string })[]) ?? []} />
       </div>
+
+      {error && <LoadErrorAlert error={error} onRetry={() => refresh()} what="maintenance tickets" />}
 
       {/* Summary */}
       <div className="grid grid-cols-3 gap-4">
@@ -257,7 +269,7 @@ export default function MaintenancePage() {
       <Card>
         <CardHeader>
           <CardTitle>Maintenance Tickets</CardTitle>
-          <CardDescription>All reported maintenance issues.</CardDescription>
+          <CardDescription>All reported maintenance issues. Resolving the last open ticket of a room sends it to housekeeping (status dirty).</CardDescription>
         </CardHeader>
         <CardContent>
           {/* Filter bar */}
@@ -308,7 +320,7 @@ export default function MaintenancePage() {
               {isLoading && [...Array(4)].map((_, i) => (
                 <TableRow key={i}><TableCell colSpan={7}><Skeleton className="h-8 w-full" /></TableCell></TableRow>
               ))}
-              {!isLoading && filteredTickets.length === 0 && (
+              {!isLoading && !error && filteredTickets.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
                     <Wrench className="h-10 w-10 mx-auto mb-2 opacity-30" />

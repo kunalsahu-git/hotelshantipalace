@@ -9,7 +9,8 @@ import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetTrigger, SheetClose, SheetTitle, SheetDescription } from '../ui/sheet';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/components/logo';
-import { roomCategories } from '@/lib/mock-data';
+import { formatINR } from '@/lib/format';
+import type { RoomCategory } from '@/lib/types';
 
 const navLinks = [
   { href: '/', label: 'Home' },
@@ -32,7 +33,7 @@ function NavLink({ href, label, active }: { href: string; label: string; active:
   );
 }
 
-export function Header() {
+export function Header({ categories }: { categories: RoomCategory[] }) {
   const pathname = usePathname();
   const [mobileRoomsOpen, setMobileRoomsOpen] = useState(false);
 
@@ -74,14 +75,14 @@ export function Header() {
                     All Rooms
                   </Link>
                   <div className="border-t my-1" />
-                  {roomCategories.filter(c => c.isActive).map(cat => (
+                  {categories.map(cat => (
                     <Link
                       key={cat.id}
-                      href={`/rooms?category=${cat.id}`}
+                      href={`/rooms?roomType=${encodeURIComponent(cat.id)}`}
                       className="block px-4 py-2 text-sm hover:bg-muted transition-colors"
                     >
                       <span>{cat.name}</span>
-                      <span className="ml-2 whitespace-nowrap text-xs text-muted-foreground">₹{cat.basePrice.toLocaleString('en-IN')}/night</span>
+                      <span className="ml-2 whitespace-nowrap text-xs text-muted-foreground">{formatINR(cat.basePrice)}/night</span>
                     </Link>
                   ))}
                 </div>
@@ -152,6 +153,7 @@ export function Header() {
                       <div className="flex flex-col">
                         <button
                           onClick={() => setMobileRoomsOpen(v => !v)}
+                          aria-expanded={mobileRoomsOpen}
                           className={cn(
                             "flex items-center justify-between text-lg font-medium py-3 px-2 rounded-lg transition-colors hover:text-primary hover:bg-muted",
                             pathname.startsWith('/rooms') ? "text-primary bg-muted" : "text-foreground"
@@ -167,10 +169,10 @@ export function Header() {
                                 All Rooms
                               </Link>
                             </SheetClose>
-                            {roomCategories.filter(c => c.isActive).map(cat => (
+                            {categories.map(cat => (
                               <SheetClose asChild key={cat.id}>
                                 <Link
-                                  href={`/rooms?category=${cat.id}`}
+                                  href={`/rooms?roomType=${encodeURIComponent(cat.id)}`}
                                   className="text-base py-2 text-muted-foreground hover:text-primary transition-colors"
                                 >
                                   {cat.name}

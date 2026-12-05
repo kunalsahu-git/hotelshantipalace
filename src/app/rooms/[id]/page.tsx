@@ -1,12 +1,13 @@
-import Image from 'next/image';
+import type { Metadata } from 'next';
+import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
 import { Wifi, Tv, Wind, Users, ArrowLeft } from 'lucide-react';
-import { roomCategories } from '@/lib/mock-data';
+import { getPublicCategories, getPublicContact } from '@/lib/public-site';
+import { formatINR } from '@/lib/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { RoomBookingWidget } from './_components/room-booking-widget';
 import Link from 'next/link';
-import type { RoomCategory } from '../../../lib/types';
 import { RoomGallery } from './_components/room-gallery';
 
 const amenityIcons: { [key: string]: React.ElementType } = {
@@ -15,15 +16,42 @@ const amenityIcons: { [key: string]: React.ElementType } = {
   'Air Conditioning': Wind,
 };
 
-export async function generateStaticParams() {
-  return roomCategories.map((room) => ({
-    id: room.id,
-  }));
+// Room types are managed in the admin panel, so pages are rendered on demand and refreshed every minute
+// (a category added today works immediately; an unknown or deactivated id is a 404).
+export const revalidate = 60;
+
+type Props = { params: Promise<{ id: string }> };
+
+async function findRoom(id: string) {
+  const categories = await getPublicCategories();
+  return categories.find((r) => r.id === id);
 }
 
-export default async function RoomDetailPage({ params }: { params: Promise<{ id: string }> }) {
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
-  const room = roomCategories.find((r) => r.id === id) as RoomCategory;
+  const room = await findRoom(id);
+  if (!room) return { title: 'Room not found', robots: { index: false } };
+
+  const title = room.name;
+  const description = `${room.description} Up to ${room.maxOccupancy} guests per room, from ${formatINR(room.basePrice)} per night.`;
+  const image = room.photoUrl?.trim();
+  return {
+    title,
+    description,
+    alternates: { canonical: `/rooms/${room.id}` },
+    openGraph: {
+      title: `${title} | Hotel Shanti Palace`,
+      description,
+      url: `/rooms/${room.id}`,
+      ...(image && { images: [{ url: image, alt: room.name }] }),
+    },
+    twitter: { card: image ? 'summary_large_image' : 'summary', title, description },
+  };
+}
+
+export default async function RoomDetailPage({ params }: Props) {
+  const { id } = await params;
+  const [room, contact] = await Promise.all([findRoom(id), getPublicContact()]);
 
   if (!room) {
     notFound();
@@ -57,7 +85,7 @@ export default async function RoomDetailPage({ params }: { params: Promise<{ id:
                     <h3 className="text-2xl font-semibold mb-4">Key Features</h3>
                      <div className="flex items-center gap-3 text-lg text-muted-foreground">
                         <Users className="w-5 h-5 text-primary" />
-                        <span>Sleeps up to {room.maxOccupancy} guests</span>
+                        <span>Sleeps up to {room.maxOccupancy} guests per room</span>
                     </div>
                 </div>
                 <div>
@@ -79,7 +107,9 @@ export default async function RoomDetailPage({ params }: { params: Promise<{ id:
 
         <div className="lg:col-span-1">
             <div className="sticky top-28">
-                 <RoomBookingWidget room={room} />
+                 <Suspense fallback={<div className="h-96 rounded-lg border bg-card" aria-hidden="true" />}>
+                   <RoomBookingWidget room={room} pricing={{ taxRate: contact.taxRate, serviceChargeRate: contact.serviceChargeRate }} />
+                 </Suspense>
             </div>
         </div>
       </div>

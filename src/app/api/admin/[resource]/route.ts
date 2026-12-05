@@ -2,7 +2,8 @@ import { and, asc, desc, eq } from 'drizzle-orm';
 import { db } from '@/db';
 import { requireAdmin } from '@/lib/auth-server';
 import { badRequest, handle, json, notFound, readJson } from '@/server/http';
-import { coerceFilter, columnsOf, createSchema, getResource } from '@/server/admin/resources';
+import { coerceFilter, columnOf, createSchema, getResource } from '@/server/admin/resources';
+import { checkCreate } from '@/server/admin/rules';
 
 type Ctx = { params: Promise<{ resource: string }> };
 
@@ -17,27 +18,29 @@ export const GET = handle(async (req: Request, { params }: Ctx) => {
   const res = getResource((await params).resource);
   if (!res) return notFound('Unknown resource');
 
-  const cols = columnsOf(res.table);
   const url = new URL(req.url);
   const [defCol, defDir] = res.sort;
   const sortKey = url.searchParams.get('sort') ?? defCol;
   const dir = (url.searchParams.get('dir') ?? defDir) === 'asc' ? asc : desc;
-  if (!cols[sortKey]) return badRequest('Invalid sort column');
+  const sortCol = columnOf(res.table, sortKey);
+  if (!sortCol) return badRequest('Invalid sort column');
 
   const filters = [];
   for (const [key, raw] of url.searchParams) {
     if (['sort', 'dir', 'limit'].includes(key)) continue;
+    const col = columnOf(res.table, key);
+    if (!col) return badRequest(`Unknown filter: ${key}`);
     const value = coerceFilter(res.table, key, raw);
-    if (value === undefined) return badRequest(`Unknown filter: ${key}`);
-    filters.push(eq(cols[key], value));
+    if (value === undefined) return badRequest(`Invalid value for filter ${key}`);
+    filters.push(eq(col, value));
   }
 
-  const limit = Math.min(Number(url.searchParams.get('limit')) || MAX_ROWS, MAX_ROWS);
+  const limit = Math.min(Math.max(1, Math.floor(Number(url.searchParams.get('limit'))) || MAX_ROWS), MAX_ROWS);
   const rows = await db
     .select()
     .from(res.table)
     .where(filters.length ? and(...filters) : undefined)
-    .orderBy(dir(cols[sortKey]))
+    .orderBy(dir(sortCol))
     .limit(limit);
 
   return json(rows, { headers: { 'Cache-Control': 'no-store' } });
@@ -54,6 +57,8 @@ export const POST = handle(async (req: Request, { params }: Ctx) => {
   const body = await readJson(req, 500_000);
   const isBulk = Array.isArray(body);
   const items = (isBulk ? (body as unknown[]).slice(0, 500) : [body]).map((b) => schema.parse(b));
+
+  for (const item of items) checkCreate(res.name, item as Record<string, unknown>);
 
   const created = await db.transaction(async (tx) => tx.insert(res.table).values(items as never[]).returning());
   return json(isBulk ? created : created[0], { status: 201 });

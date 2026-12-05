@@ -1,9 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import Image from 'next/image';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
-import { Dialog, DialogContent } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { SafeImage } from '@/components/safe-image';
 import {
   Carousel,
   CarouselContent,
@@ -53,21 +53,23 @@ export function ImageGallery({ images, onApiReady }: ImageGalleryProps) {
                 {chunk.map((image, imageIndex) => {
                   const overallIndex = chunkIndex * 6 + imageIndex;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={image.id}
-                      className="relative aspect-square rounded-lg overflow-hidden shadow-lg cursor-pointer group"
+                      className="relative aspect-square rounded-lg overflow-hidden shadow-lg cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                       onClick={() => openGallery(overallIndex)}
+                      aria-label={`Open photo ${overallIndex + 1} of ${validImages.length} in a larger view`}
                     >
-                      <Image
+                      <SafeImage
                         src={image.imageUrl}
-                        alt={image.description}
+                        alt={`Hotel Shanti Palace photo ${overallIndex + 1}`}
                         fill
                         className="object-cover transition-transform duration-300 group-hover:scale-105"
                         sizes="(max-width: 768px) 50vw, 33vw"
                         data-ai-hint={image.imageHint}
                       />
                       <div className="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition-colors" />
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -78,17 +80,19 @@ export function ImageGallery({ images, onApiReady }: ImageGalleryProps) {
 
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
         <DialogContent className="max-w-5xl w-full p-0 border-0 bg-transparent">
+          <DialogTitle className="sr-only">Photo gallery</DialogTitle>
+          <DialogDescription className="sr-only">Use the arrow buttons or arrow keys to browse photos.</DialogDescription>
           <Carousel 
             opts={{ startIndex, loop: true }} 
             className="w-full"
           >
             <CarouselContent>
-              {validImages.map((image) => (
+              {validImages.map((image, i) => (
                 <CarouselItem key={image.id}>
                   <div className="relative aspect-video">
-                    <Image
+                    <SafeImage
                       src={image.imageUrl}
-                      alt={image.description}
+                      alt={`Hotel Shanti Palace photo ${i + 1}`}
                       fill
                       className="object-contain"
                       sizes="100vw"

@@ -23,7 +23,13 @@ function getAttemptData(): { count: number; lockUntil: number } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { count: 0, lockUntil: 0 };
-    return JSON.parse(raw);
+    const data = JSON.parse(raw) as { count: number; lockUntil: number };
+    // A lock that has run out starts a fresh set of attempts.
+    if (data.lockUntil && data.lockUntil <= Date.now()) {
+      localStorage.removeItem(STORAGE_KEY);
+      return { count: 0, lockUntil: 0 };
+    }
+    return data;
   } catch {
     return { count: 0, lockUntil: 0 };
   }
@@ -86,7 +92,7 @@ export default function LoginPage() {
             : `Invalid email or password. ${remaining > 0 ? `${remaining} attempt${remaining > 1 ? 's' : ''} remaining.` : ''}`
         );
       } else {
-        setError('An unexpected error occurred. Please try again later.');
+        setError(signInError.message || 'An unexpected error occurred. Please try again later.');
       }
     } catch {
       setError('Could not reach the server. Please check your connection.');

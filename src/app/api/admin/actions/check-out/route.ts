@@ -19,10 +19,14 @@ export const POST = handle(async (req: Request) => {
 
     await tx.update(bookings).set({ status: 'checked_out' }).where(eq(bookings.id, booking.id));
     if (booking.roomId) {
-      await tx
-        .update(rooms)
-        .set({ status: 'dirty', housekeepingStatus: 'dirty', currentBookingId: null })
-        .where(eq(rooms.id, booking.roomId));
+      // Release the room only if it still points at this booking (it may have been reassigned).
+      const [room] = await tx.select().from(rooms).where(eq(rooms.id, booking.roomId)).for('update');
+      if (room?.currentBookingId === booking.id) {
+        await tx
+          .update(rooms)
+          .set({ status: 'dirty', housekeepingStatus: 'dirty', currentBookingId: null })
+          .where(eq(rooms.id, room.id));
+      }
     }
     if (booking.guestId) {
       await tx

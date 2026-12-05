@@ -1,7 +1,5 @@
 'use client';
 
-import { useMemo } from 'react';
-import Autoplay from 'embla-carousel-autoplay';
 import {
   Carousel,
   CarouselContent,
@@ -12,18 +10,23 @@ import {
 } from '@/components/ui/carousel';
 import { RoomCategoryCard } from '@/components/room-category-card';
 import type { RoomCategory } from '@/lib/types';
+import { AutoplayToggle, useCarouselAutoplay } from '@/hooks/use-carousel-autoplay';
 
 export function RoomsCarousel({ rooms }: { rooms: RoomCategory[] }) {
-  const roomsPlugin = useMemo(() => Autoplay({ delay: 4000, stopOnInteraction: true }), []);
+  const { plugins, setApi, playing, toggle, canAutoplay } = useCarouselAutoplay(4000);
 
   return (
     <Carousel
       opts={{ align: 'start', loop: true }}
-      plugins={[roomsPlugin]}
-      onMouseEnter={roomsPlugin.stop}
-      onMouseLeave={roomsPlugin.reset}
+      plugins={plugins}
+      setApi={setApi}
       className="w-full"
     >
+      {canAutoplay && (
+        <div className="mb-3 flex justify-end">
+          <AutoplayToggle playing={playing} onToggle={toggle} label="rooms slideshow" />
+        </div>
+      )}
       <CarouselContent className="-ml-4">
         {rooms.map((category) => (
           <CarouselItem key={category.id} className="pl-4 basis-[85%] sm:basis-1/2 lg:basis-1/3">

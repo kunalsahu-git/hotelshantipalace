@@ -129,8 +129,9 @@ export const admin = {
   checkOut: (bookingId: string) =>
     write<{ ok: true; hasDraftBill: boolean }>(`${KEY}actions/check-out`, 'POST', { bookingId }),
   cancelBooking: (bookingId: string) => write<{ ok: true }>(`${KEY}actions/cancel-booking`, 'POST', { bookingId }),
-  extendStay: (bookingId: string, newCheckOut: string) =>
-    write<{ ok: true }>(`${KEY}actions/extend-stay`, 'POST', { bookingId, newCheckOut }),
+  /** Pass `allowOverbooking: true` to extend even when the extra nights are already sold (server answers 409 otherwise). */
+  extendStay: (bookingId: string, newCheckOut: string, opts?: { allowOverbooking?: boolean }) =>
+    write<{ ok: true }>(`${KEY}actions/extend-stay`, 'POST', { bookingId, newCheckOut, ...opts }),
   createBooking: (p: {
     guestName: string;
     guestPhone: string;
@@ -142,7 +143,37 @@ export const admin = {
     specialRequests?: string;
     bookingType: 'advance' | 'walkin';
     instantRoomId?: string;
+    /** Staff override: skip the availability / occupancy checks (server answers 409 / 400 otherwise). */
+    allowOverbooking?: boolean;
   }) => write<{ id: string; roomNumber: string | null }>(`${KEY}actions/create-booking`, 'POST', p),
+  /** Generate a bill; the server works out every amount from the booking and Settings. */
+  createBill: (p: {
+    bookingId: string;
+    extraCharges: { name: string; amount: number }[];
+    discountType: 'none' | 'percentage' | 'fixed';
+    discountValue: number;
+  }) => write<{ id: string }>(`${KEY}actions/create-bill`, 'POST', p),
+  /** Edit a draft bill's extras / discount, optionally finalising it at checkout. */
+  updateBill: (p: {
+    billId: string;
+    extraCharges: { name: string; amount: number }[];
+    discountType: 'none' | 'percentage' | 'fixed';
+    discountValue: number;
+    finalize?: { paymentStatus: 'paid' | 'partial'; paymentMethod: 'cash' | 'card' | 'upi' | 'other'; amountNow?: number };
+  }) => write<{ ok: true; totalAmount: number }>(`${KEY}actions/update-bill`, 'POST', p),
+  /** Record a payment on a finalised bill, or void it. */
+  payBill: (p: { billId: string; paymentStatus: 'paid' | 'partial'; paymentMethod: 'cash' | 'card' | 'upi' | 'other'; paidAmount?: number }) =>
+    write<{ ok: true }>(`${KEY}actions/bill-payment`, 'POST', { action: 'pay', ...p }),
+  voidBill: (billId: string) => write<{ ok: true }>(`${KEY}actions/bill-payment`, 'POST', { action: 'void', billId }),
+  /** Raise a maintenance ticket; the room goes to maintenance unless a guest is in it. */
+  createTicket: (p: {
+    roomId: string;
+    title: string;
+    description: string;
+    priority: 'low' | 'medium' | 'high';
+    notes?: string;
+  }) => write<{ id: string }>(`${KEY}actions/create-ticket`, 'POST', p),
+  /** `roomFreed` is true when resolving this ticket put the room back into service (it is now "dirty"). */
   setTicketStatus: (ticketId: string, status: 'open' | 'in_progress' | 'resolved') =>
-    write<{ ok: true }>(`${KEY}actions/ticket-status`, 'POST', { ticketId, status }),
+    write<{ ok: true; roomFreed: boolean }>(`${KEY}actions/ticket-status`, 'POST', { ticketId, status }),
 };
