@@ -50,6 +50,9 @@ export const getPublicContact = cache(async (): Promise<HotelContact> => {
 
 /** Public origin of the site, for metadata, sitemap and structured data. */
 export function siteUrl(): string {
-  const raw = process.env.NEXT_PUBLIC_SITE_URL || process.env.BETTER_AUTH_URL || 'http://localhost:3000';
+  // Never read BETTER_AUTH_URL here: it is a secret env var on Netlify, and its value would end up
+  // in the built HTML (canonical links, sitemap) and fail Netlify's secrets scan. `URL` is the
+  // site's primary address, set by Netlify itself and not secret.
+  const raw = process.env.NEXT_PUBLIC_SITE_URL || process.env.URL || 'http://localhost:3000';
   return raw.replace(/\/+$/, '');
 }
