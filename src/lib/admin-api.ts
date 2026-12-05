@@ -143,6 +143,25 @@ export const admin = {
     bookingType: 'advance' | 'walkin';
     instantRoomId?: string;
   }) => write<{ id: string; roomNumber: string | null }>(`${KEY}actions/create-booking`, 'POST', p),
+  /** Generate a bill; the server works out every amount from the booking and Settings. */
+  createBill: (p: {
+    bookingId: string;
+    extraCharges: { name: string; amount: number }[];
+    discountType: 'none' | 'percentage' | 'fixed';
+    discountValue: number;
+  }) => write<{ id: string }>(`${KEY}actions/create-bill`, 'POST', p),
+  /** Edit a draft bill's extras / discount, optionally finalising it at checkout. */
+  updateBill: (p: {
+    billId: string;
+    extraCharges: { name: string; amount: number }[];
+    discountType: 'none' | 'percentage' | 'fixed';
+    discountValue: number;
+    finalize?: { paymentStatus: 'paid' | 'partial'; paymentMethod: 'cash' | 'card' | 'upi' | 'other'; amountNow?: number };
+  }) => write<{ ok: true; totalAmount: number }>(`${KEY}actions/update-bill`, 'POST', p),
+  /** Record a payment on a finalised bill, or void it. */
+  payBill: (p: { billId: string; paymentStatus: 'paid' | 'partial'; paymentMethod: 'cash' | 'card' | 'upi' | 'other'; paidAmount?: number }) =>
+    write<{ ok: true }>(`${KEY}actions/bill-payment`, 'POST', { action: 'pay', ...p }),
+  voidBill: (billId: string) => write<{ ok: true }>(`${KEY}actions/bill-payment`, 'POST', { action: 'void', billId }),
   setTicketStatus: (ticketId: string, status: 'open' | 'in_progress' | 'resolved') =>
     write<{ ok: true }>(`${KEY}actions/ticket-status`, 'POST', { ticketId, status }),
 };

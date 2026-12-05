@@ -28,7 +28,8 @@ import {
 import { admin, useAdminCollection, useAdminDoc } from '@/lib/admin-api';
 import { errorMessage } from '@/lib/api-client';
 import type { Bill, Booking, HotelSetting } from '@/lib/types';
-import { roomCategories } from '@/lib/mock-data';
+import { useRoomCategories } from '@/hooks/use-room-categories';
+import { balanceDue as billBalanceDue, collectedAmount, computeBill, settleBill } from '@/lib/billing';
 import { toDate } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -56,7 +57,6 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { useAdmin } from '@/components/admin/admin-provider';
 import { Label } from '@/components/ui/label';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -116,8 +116,8 @@ function buildShareContent(bill: BillWithId, hotelName: string) {
     `• Check-out: ${checkOut}\n` +
     `• ${bill.numberOfNights} night${bill.numberOfNights !== 1 ? 's' : ''}\n` +
     `• Room Charges: ${formatCurrency(bill.roomCharges)}\n` +
-    (bill.discountAmount && bill.discountAmount > 0
-      ? `• Discount: -${formatCurrency(bill.discountAmount)}\n`
+    ((bill.discountAmount ?? 0) > 0
+      ? `• Discount: -${formatCurrency(bill.discountAmount ?? 0)}\n`
       : '') +
     `• CGST (${bill.taxRate / 2}%): ${formatCurrency(bill.taxAmount / 2)}\n• SGST (${bill.taxRate / 2}%): ${formatCurrency(bill.taxAmount / 2)}\n` +
     `• *Total: ${total}*\n` +
@@ -137,8 +137,8 @@ function buildShareContent(bill: BillWithId, hotelName: string) {
     (bill.roomNumber ? `Room:      ${bill.roomNumber}\n` : '') +
     `\nRoom Charges: ${formatCurrency(bill.roomCharges)}\n` +
     (bill.extraCharges?.map(e => `${e.name}: ${formatCurrency(e.amount)}`).join('\n') ?? '') +
-    (bill.discountAmount && bill.discountAmount > 0
-      ? `\nDiscount: -${formatCurrency(bill.discountAmount)}`
+    ((bill.discountAmount ?? 0) > 0
+      ? `\nDiscount: -${formatCurrency(bill.discountAmount ?? 0)}`
       : '') +
     `\nCGST (${bill.taxRate / 2}%): ${formatCurrency(bill.taxAmount / 2)}\nSGST (${bill.taxRate / 2}%): ${formatCurrency(bill.taxAmount / 2)}\n` +
     `\nTOTAL: ${total}\n` +
@@ -213,7 +213,7 @@ function BillRowActions({
       <Button size="sm" variant="ghost" onClick={handleEmail} title="Share via Email">
         <Mail className="h-4 w-4" />
       </Button>
-      {bill.paymentStatus !== 'paid' && bill.paymentStatus !== 'void' && (
+      {bill.paymentStatus !== 'paid' && bill.paymentStatus !== 'void' && bill.isFinal !== false && (
         <Button size="sm" variant="outline" onClick={onPay}>
           <CreditCard className="h-3.5 w-3.5 mr-1" /> Pay
         </Button>
@@ -250,6 +250,8 @@ function GenerateBillDialog({
   taxRate,
   serviceChargeRate,
   onCreated,
+  open,
+  onOpenChange: setOpen,
   initialBookingId,
 }: {
   bookings: BookingWithId[];
@@ -257,11 +259,13 @@ function GenerateBillDialog({
   taxRate: number;
   serviceChargeRate: number;
   onCreated: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Pre-selected when the dialog opens (e.g. coming from the checkout prompt). */
   initialBookingId?: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const { user } = useAdmin();
   const { toast } = useToast();
+  const { categories } = useRoomCategories();
 
   const eligibleBookings = bookings.filter(
     b => (b.status === 'checked_in' || b.status === 'checked_out') &&
@@ -278,15 +282,12 @@ function GenerateBillDialog({
     },
   });
 
-  // Auto-open and pre-select booking when coming from checkout prompt
+  // Pre-select the booking each time the dialog is opened for one; start clean when it closes.
   useEffect(() => {
-    if (!initialBookingId || bookings.length === 0) return;
-    const match = bookings.find(b => b.id === initialBookingId);
-    if (!match) return;
-    form.setValue('bookingId', initialBookingId);
-    setOpen(true);
+    if (open && initialBookingId) form.setValue('bookingId', initialBookingId);
+    if (!open) form.reset();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialBookingId, bookings.length]);
+  }, [open, initialBookingId]);
 
   const { fields, append, remove } = useFieldArray({
     control: form.control,
@@ -300,55 +301,37 @@ function GenerateBillDialog({
 
   const selectedBooking = bookings.find(b => b.id === watchedBookingId);
 
+  // The quoted price covers every room and night. Older bookings without one fall back to the
+  // category rate — the server uses the same rule when it saves the bill.
   const roomCharges = useMemo(() => {
     if (!selectedBooking) return 0;
     if (selectedBooking.totalPrice) return selectedBooking.totalPrice;
-    const cat = roomCategories.find(c => c.id === selectedBooking.categoryId);
-    return cat ? selectedBooking.numberOfNights * cat.basePrice : 0;
-  }, [selectedBooking]);
+    const cat = categories.find(c => c.id === selectedBooking.categoryId);
+    return cat ? selectedBooking.numberOfNights * cat.basePrice * Math.max(1, selectedBooking.numberOfRooms ?? 1) : 0;
+  }, [selectedBooking, categories]);
 
-  // Compute inline — useMemo with array deps misses inner field mutations
-  const extraTotal = watchedExtra.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-  const subtotalBeforeDiscount = roomCharges + extraTotal;
-  const discountAmount = watchedDiscountType === 'percentage'
-    ? Math.round((subtotalBeforeDiscount * (watchedDiscountValue || 0)) / 100)
-    : watchedDiscountType === 'fixed' ? (watchedDiscountValue || 0) : 0;
-
-  const subtotal = subtotalBeforeDiscount - discountAmount;
-  const serviceChargeAmount = serviceChargeRate > 0 ? Math.round((subtotal * serviceChargeRate) / 100) : 0;
-  const taxAmount = Math.round(((subtotal + serviceChargeAmount) * taxRate) / 100);
-  const totalAmount = subtotal + serviceChargeAmount + taxAmount;
+  // The same arithmetic the server runs when it saves the bill.
+  const { discountAmount, subtotal, serviceChargeAmount, taxAmount, totalAmount } = computeBill({
+    roomCharges,
+    extraCharges: watchedExtra,
+    discountType: watchedDiscountType,
+    discountValue: Number(watchedDiscountValue) || 0,
+    serviceChargeRate,
+    taxRate,
+  });
+  const advanceHeld = selectedBooking?.advancePaid ?? 0;
 
   const onSubmit = async (data: GenerateBillData) => {
     if (!selectedBooking) return;
 
-    const bill = {
-      bookingId: selectedBooking.id!,
-      guestId: selectedBooking.guestId ?? '',
-      guestName: selectedBooking.guestName,
-      checkIn: selectedBooking.checkIn,
-      checkOut: selectedBooking.checkOut,
-      numberOfNights: selectedBooking.numberOfNights,
-      roomCharges,
-      taxRate,
-      taxAmount,
-      subtotal,
-      totalAmount,
-      paymentStatus: 'unpaid' as const,
-      generatedBy: user?.name ?? 'Admin',
-      // Optional fields are left out entirely when not used.
-      ...(serviceChargeRate > 0 ? { serviceChargeRate, serviceChargeAmount } : {}),
-      ...(selectedBooking.roomNumber ? { roomNumber: selectedBooking.roomNumber } : {}),
-      ...(data.extraCharges.length > 0 ? { extraCharges: data.extraCharges } : {}),
-      ...(data.discountType !== 'none' ? {
-        discountType: data.discountType,
-        discountValue: data.discountValue,
-        discountAmount: discountAmount,
-      } : {}),
-    };
-
     try {
-      await admin.create('bills', bill);
+      // The server works out every amount itself; we only send the extras and the discount.
+      await admin.createBill({
+        bookingId: selectedBooking.id,
+        extraCharges: data.extraCharges.map(e => ({ name: e.name, amount: Number(e.amount) || 0 })),
+        discountType: data.discountType,
+        discountValue: Number(data.discountValue) || 0,
+      });
       toast({ title: 'Bill Generated', description: `Bill for ${selectedBooking.guestName} created.` });
       form.reset();
       setOpen(false);
@@ -360,11 +343,6 @@ function GenerateBillDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button>
-          <Plus className="mr-2 h-4 w-4" /> Generate Bill
-        </Button>
-      </DialogTrigger>
       <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Generate Bill</DialogTitle>
@@ -584,6 +562,18 @@ function GenerateBillDialog({
                   <span>Total</span>
                   <span className="text-primary">{formatCurrency(totalAmount)}</span>
                 </div>
+                {advanceHeld > 0 && (
+                  <>
+                    <div className="flex justify-between text-green-700">
+                      <span>Advance already paid</span>
+                      <span>- {formatCurrency(Math.min(advanceHeld, totalAmount))}</span>
+                    </div>
+                    <div className="flex justify-between font-semibold">
+                      <span>Balance due</span>
+                      <span>{formatCurrency(Math.max(0, totalAmount - advanceHeld))}</span>
+                    </div>
+                  </>
+                )}
               </div>
             )}
 
@@ -690,13 +680,13 @@ function ViewBillDialog({
                 <span>{formatCurrency(e.amount)}</span>
               </div>
             ))}
-            {bill.discountAmount && bill.discountAmount > 0 && (
+            {(bill.discountAmount ?? 0) > 0 && (
               <div className="flex justify-between text-green-700">
                 <span>
                   Discount
                   {bill.discountType === 'percentage' ? ` (${bill.discountValue}%)` : ' (Fixed)'}
                 </span>
-                <span>- {formatCurrency(bill.discountAmount)}</span>
+                <span>- {formatCurrency(bill.discountAmount ?? 0)}</span>
               </div>
             )}
           </div>
@@ -797,6 +787,7 @@ function MarkPaymentDialog({
 
   const watchedStatus = form.watch('paymentStatus');
   const watchedPaid = form.watch('paidAmount') ?? 0;
+  const alreadyPaid = bill ? collectedAmount(bill) : 0;
   const balanceDue = bill ? Math.max(0, bill.totalAmount - Number(watchedPaid)) : 0;
 
   useEffect(() => {
@@ -807,16 +798,29 @@ function MarkPaymentDialog({
 
   const onSubmit = async (data: PaymentData) => {
     if (!bill) return;
+    if (data.paymentStatus === 'partial') {
+      // "Amount paid" is the total received so far, so it can't be below what is already recorded
+      // and a partial payment can't cover the whole bill (that is "Paid in Full").
+      if (data.paidAmount < alreadyPaid) {
+        form.setError('paidAmount', { message: `Already recorded: ${formatCurrency(alreadyPaid)}.` });
+        return;
+      }
+      if (data.paidAmount >= bill.totalAmount) {
+        form.setError('paidAmount', { message: 'That covers the whole bill — choose "Paid in Full".' });
+        return;
+      }
+    }
     try {
-      await admin.update('bills', bill.id, {
+      await admin.payBill({
+        billId: bill.id,
         paymentStatus: data.paymentStatus,
         paymentMethod: data.paymentMethod,
-        ...(data.paymentStatus === 'partial' ? { paidAmount: data.paidAmount } : { paidAmount: bill.totalAmount }),
+        paidAmount: data.paymentStatus === 'partial' ? data.paidAmount : undefined,
       });
-      toast({ title: 'Payment Updated', description: `Marked as ${data.paymentStatus}.` });
+      toast({ title: 'Payment Updated', description: data.paymentStatus === 'paid' ? 'Marked as paid.' : 'Partial payment recorded.' });
       onOpenChange(false);
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to update payment.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to update payment.') });
     }
   };
 
@@ -861,13 +865,14 @@ function MarkPaymentDialog({
                 name="paidAmount"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Amount Paid (₹)</FormLabel>
+                    <FormLabel>Total Amount Paid So Far (₹)</FormLabel>
                     <FormControl>
                       <Input type="number" min={0} step={0.01} placeholder="0.00" {...field} />
                     </FormControl>
                     <FormMessage />
                     {bill && Number(watchedPaid) > 0 && (
                       <p className="text-xs text-muted-foreground">
+                        {alreadyPaid > 0 && <>Already recorded {formatCurrency(alreadyPaid)}. </>}
                         Balance due: <span className="font-semibold text-destructive">{formatCurrency(balanceDue)}</span>
                       </p>
                     )}
@@ -959,76 +964,63 @@ function EditDraftBillDialog({
   const watchedDiscountType = form.watch('discountType');
   const watchedDiscountValue = form.watch('discountValue') || 0;
 
-  // Get room rate from category
-  const roomCharges = useMemo(() => {
-    if (!booking || !bill) return 0;
-    const cat = roomCategories.find(c => c.id === booking.categoryId);
-    return cat ? bill.numberOfNights * cat.basePrice : 0;
-  }, [booking, bill]);
-
-  // Recalculate totals
-  const extraTotal = watchedExtra.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
-  const subtotalBeforeDiscount = roomCharges + extraTotal;
-  const discountAmount = watchedDiscountType === 'percentage'
-    ? Math.round((subtotalBeforeDiscount * watchedDiscountValue) / 100)
-    : watchedDiscountType === 'fixed' ? watchedDiscountValue : 0;
-  const subtotal = subtotalBeforeDiscount - discountAmount;
-  const taxRate = 12;
-  const taxAmount = Math.round((subtotal * taxRate) / 100);
-  const totalAmount = subtotal + taxAmount;
+  // Room charges and the tax / service rates stay as the bill was created (they came from the
+  // booking's quoted price and the Settings of that day). Only extras and discount are editable;
+  // the server recalculates the totals the same way when saving.
+  const roomCharges = bill?.roomCharges ?? 0;
+  const taxRate = bill?.taxRate ?? 0;
+  const serviceChargeRate = bill?.serviceChargeRate ?? 0;
+  const discountValueNum = Number(watchedDiscountValue) || 0;
+  const { extraTotal, discountAmount, subtotal, serviceChargeAmount, taxAmount, totalAmount } = computeBill({
+    roomCharges,
+    extraCharges: watchedExtra,
+    discountType: watchedDiscountType,
+    discountValue: discountValueNum,
+    serviceChargeRate,
+    taxRate,
+  });
 
   const advancePaid = bill?.advancePaid || 0;
   const balanceDue = Math.max(0, totalAmount - advancePaid);
 
+  const extrasPayload = () =>
+    watchedExtra
+      .map(e => ({ name: (e.name ?? '').trim(), amount: Number(e.amount) || 0 }))
+      .filter(e => e.name && e.amount > 0);
+
   const onSubmit = async () => {
     if (!bill) return;
     try {
-      await admin.update('bills', bill.id, {
-        extraCharges: watchedExtra.filter(e => e.name && e.amount > 0),
-        discountType: watchedDiscountType !== 'none' ? watchedDiscountType : null,
-        discountValue: watchedDiscountType !== 'none' ? watchedDiscountValue : null,
-        discountAmount: discountAmount,
-        subtotal,
-        taxAmount,
-        totalAmount,
-        roomCharges,
+      await admin.updateBill({
+        billId: bill.id,
+        extraCharges: extrasPayload(),
+        discountType: watchedDiscountType,
+        discountValue: discountValueNum,
       });
       toast({ title: 'Bill Updated', description: 'Draft bill has been updated.' });
       onOpenChange(false);
       onUpdated();
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to update bill.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to update bill.') });
     }
   };
 
-  const onFinalize = async (paymentStatus: 'paid' | 'partial', paymentMethod: string, paidAmount: number) => {
+  const onFinalize = async (paymentStatus: 'paid' | 'partial', paymentMethod: 'cash' | 'card' | 'upi' | 'other', amountNow: number) => {
     if (!bill) return;
     try {
-      // Calculate total amount paid (advance + final payment)
-      const finalPaymentAmount = paymentStatus === 'paid' ? totalAmount : paidAmount;
-      const totalPaidAmount = advancePaid + finalPaymentAmount;
-
-      await admin.update('bills', bill.id, {
-        extraCharges: watchedExtra.filter(e => e.name && e.amount > 0),
-        discountType: watchedDiscountType !== 'none' ? watchedDiscountType : null,
-        discountValue: watchedDiscountType !== 'none' ? watchedDiscountValue : null,
-        discountAmount: discountAmount,
-        subtotal,
-        taxAmount,
-        totalAmount,
-        roomCharges,
-        isFinal: true,
-        paymentStatus,
-        paymentMethod,
-        paidAmount: totalPaidAmount,
-        finalPaymentAmount: finalPaymentAmount,
-        checkoutPaidAt: new Date().toISOString(),
+      // The server settles only what is still owed after the advance.
+      await admin.updateBill({
+        billId: bill.id,
+        extraCharges: extrasPayload(),
+        discountType: watchedDiscountType,
+        discountValue: discountValueNum,
+        finalize: { paymentStatus, paymentMethod, amountNow },
       });
-      toast({ title: 'Bill Finalized', description: 'Bill has been finalized and marked as paid.' });
+      toast({ title: 'Bill Finalized', description: paymentStatus === 'paid' ? 'Bill finalized and marked as paid.' : 'Bill finalized with a partial payment.' });
       onOpenChange(false);
       onUpdated();
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to finalize bill.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to finalize bill.') });
     }
   };
 
@@ -1181,8 +1173,14 @@ function EditDraftBillDialog({
                 <span className="text-muted-foreground">Subtotal:</span>
                 <span>{formatCurrency(subtotal)}</span>
               </div>
+              {serviceChargeAmount > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Service Charge ({serviceChargeRate}%):</span>
+                  <span>{formatCurrency(serviceChargeAmount)}</span>
+                </div>
+              )}
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Tax ({taxRate}%):</span>
+                <span className="text-muted-foreground">GST ({taxRate}%):</span>
                 <span>{formatCurrency(taxAmount)}</span>
               </div>
               <Separator />
@@ -1236,14 +1234,16 @@ function FinalizeBillDialog({
 }: {
   totalAmount: number;
   advancePaid: number;
-  onFinalize: (paymentStatus: 'paid' | 'partial', paymentMethod: string, paidAmount: number) => void;
+  onFinalize: (paymentStatus: 'paid' | 'partial', paymentMethod: 'cash' | 'card' | 'upi' | 'other', amountNow: number) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<'paid' | 'partial'>('paid');
-  const [paymentMethod, setPaymentMethod] = useState('cash');
-  const [paidAmount, setPaidAmount] = useState(totalAmount);
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'upi' | 'other'>('cash');
+  // "Amount now" is what is collected at this moment, on top of the advance.
+  const [paidAmount, setPaidAmount] = useState(0);
 
   const balanceDue = Math.max(0, totalAmount - advancePaid);
+  const after = settleBill({ totalAmount, advancePaid, paymentStatus, amountNow: paidAmount });
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -1277,7 +1277,7 @@ function FinalizeBillDialog({
 
           <div>
             <Label className="text-sm">Payment Status</Label>
-            <Select value={paymentStatus} onValueChange={v => { setPaymentStatus(v as 'paid' | 'partial'); if (v === 'paid') setPaidAmount(totalAmount); }}>
+            <Select value={paymentStatus} onValueChange={v => { setPaymentStatus(v as 'paid' | 'partial'); setPaidAmount(0); }}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
@@ -1296,17 +1296,17 @@ function FinalizeBillDialog({
                 min={0}
                 max={balanceDue}
                 value={paidAmount}
-                onChange={e => setPaidAmount(Number(e.target.value) || 0)}
+                onChange={e => setPaidAmount(Math.min(balanceDue, Math.max(0, Number(e.target.value) || 0)))}
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Remaining balance: {formatCurrency(Math.max(0, balanceDue - paidAmount))}
+                Remaining balance: {formatCurrency(after.balanceDue)}
               </p>
             </div>
           )}
 
           <div>
             <Label className="text-sm">Payment Method</Label>
-            <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+            <Select value={paymentMethod} onValueChange={v => setPaymentMethod(v as typeof paymentMethod)}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
@@ -1344,6 +1344,8 @@ export default function BillsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<Bill['paymentStatus'] | 'all'>('all');
   const [autoBookingId, setAutoBookingId] = useState<string | undefined>();
+  const [generateOpen, setGenerateOpen] = useState(false);
+  const [generateFor, setGenerateFor] = useState<string | undefined>();
 
   // Read ?bookingId=xxx set by the checkout prompt
   useEffect(() => {
@@ -1374,10 +1376,26 @@ export default function BillsPage() {
   const serviceChargeRate = settings?.serviceChargeRate ?? 0;
   const hotelName = settings?.hotelName ?? 'Hotel Shanti Palace';
 
+  // A voided bill doesn't count: the booking can be billed again.
   const existingBillBookingIds = useMemo(
-    () => new Set(bills?.map(b => b.bookingId) ?? []),
+    () => new Set(bills?.filter(b => b.paymentStatus !== 'void').map(b => b.bookingId) ?? []),
     [bills]
   );
+
+  // Arriving from check-out with ?bookingId=…: open the bill that already exists (finalise a draft),
+  // or the Generate dialog when there is none. Runs once, as soon as the data has loaded.
+  useEffect(() => {
+    if (!autoBookingId || !bills || !bookings) return;
+    const existing = (bills as BillWithId[]).find(b => b.bookingId === autoBookingId && b.paymentStatus !== 'void');
+    if (existing) {
+      if (existing.isFinal === false) setEditDraftBill(existing);
+      else setViewBill(existing);
+    } else if (bookings.some(b => b.id === autoBookingId)) {
+      setGenerateFor(autoBookingId);
+      setGenerateOpen(true);
+    }
+    setAutoBookingId(undefined);
+  }, [autoBookingId, bills, bookings]);
 
   const filteredBills = useMemo(() => {
     let result = (bills ?? []) as BillWithId[];
@@ -1393,10 +1411,12 @@ export default function BillsPage() {
 
   const { page, setPage, pageSize, setPageSize, paginatedItems: pageBills, totalItems: billTotal, totalPages: billTotalPages, showPagination: showBillPagination } = usePagination(filteredBills);
 
-  const unpaidCount = bills?.filter(b => b.paymentStatus === 'unpaid').length ?? 0;
-  const totalRevenue = bills
-    ?.filter(b => b.paymentStatus === 'paid')
-    .reduce((sum, b) => sum + b.totalAmount, 0) ?? 0;
+  // Pending = anything still owing (unpaid, partly paid or still a draft); void bills owe nothing.
+  // Collected = money actually received, including partial payments and advances.
+  const pendingBills = bills?.filter(b => billBalanceDue(b) > 0) ?? [];
+  const unpaidCount = pendingBills.length;
+  const outstandingAmount = pendingBills.reduce((sum, b) => sum + billBalanceDue(b), 0);
+  const totalRevenue = bills?.reduce((sum, b) => sum + collectedAmount(b), 0) ?? 0;
 
   // ── Selection helpers ──────────────────────────────────────────────────────
 
@@ -1435,10 +1455,10 @@ export default function BillsPage() {
   const handleVoidConfirm = async () => {
     if (!voidBill) return;
     try {
-      await admin.update('bills', voidBill.id, { paymentStatus: 'void' });
+      await admin.voidBill(voidBill.id);
       toast({ title: 'Bill Voided', description: `Bill for ${voidBill.guestName} has been voided.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Failed to void bill.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to void bill.') });
     } finally {
       setVoidBill(null);
     }
@@ -1461,13 +1481,18 @@ export default function BillsPage() {
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold">Bills</h1>
+        <Button onClick={() => { setGenerateFor(undefined); setGenerateOpen(true); }}>
+          <Plus className="mr-2 h-4 w-4" /> Generate Bill
+        </Button>
         <GenerateBillDialog
           bookings={(bookings as BookingWithId[]) ?? []}
           existingBillBookingIds={existingBillBookingIds}
           taxRate={taxRate}
           serviceChargeRate={serviceChargeRate}
           onCreated={() => setRefresh(n => n + 1)}
-          initialBookingId={autoBookingId}
+          open={generateOpen}
+          onOpenChange={setGenerateOpen}
+          initialBookingId={generateFor}
         />
       </div>
 
@@ -1488,6 +1513,9 @@ export default function BillsPage() {
             <div>
               <p className="text-xs text-muted-foreground">Pending Bills</p>
               <p className="text-2xl font-bold text-destructive">{unpaidCount}</p>
+              {outstandingAmount > 0 && (
+                <p className="text-xs text-muted-foreground">{formatCurrency(outstandingAmount)} outstanding</p>
+              )}
             </div>
           </CardContent>
         </Card>

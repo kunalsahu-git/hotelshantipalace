@@ -7,6 +7,7 @@ import { Printer, XCircle } from 'lucide-react';
 
 import { ApiError, getJson } from '@/lib/api-client';
 import { toDate } from '@/lib/utils';
+import { balanceDue, collectedAmount } from '@/lib/billing';
 import type { Bill, HotelSetting } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -56,7 +57,15 @@ function SingleInvoice({
         {/* Invoice Meta */}
         <div className="flex justify-between items-start mb-6">
           <div>
-            <h2 className="text-xl font-semibold text-gray-800">INVOICE</h2>
+            <h2 className="text-xl font-semibold text-gray-800">
+              INVOICE
+              {bill.isFinal === false && bill.paymentStatus !== 'void' && (
+                <span className="ml-2 align-middle rounded border border-blue-300 px-1.5 py-0.5 text-xs font-medium text-blue-700">DRAFT</span>
+              )}
+              {bill.paymentStatus === 'void' && (
+                <span className="ml-2 align-middle rounded border border-gray-400 px-1.5 py-0.5 text-xs font-medium text-gray-600">VOID</span>
+              )}
+            </h2>
             <p className="text-sm text-gray-500 mt-0.5">Ref: {billRef}</p>
           </div>
           <div className="text-right">
@@ -100,7 +109,8 @@ function SingleInvoice({
             <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Payment</p>
             <p className={`text-sm font-semibold capitalize ${
               bill.paymentStatus === 'paid' ? 'text-green-700' :
-              bill.paymentStatus === 'partial' ? 'text-yellow-700' : 'text-red-700'
+              bill.paymentStatus === 'partial' ? 'text-yellow-700' :
+              bill.paymentStatus === 'void' ? 'text-gray-500' : 'text-red-700'
             }`}>
               {bill.paymentStatus}
             </p>
@@ -145,13 +155,13 @@ function SingleInvoice({
                   ))}
                 </>
               )}
-              {bill.discountAmount && bill.discountAmount > 0 && (
+              {(bill.discountAmount ?? 0) > 0 && (
                 <tr>
                   <td className="py-2.5 text-green-700">
                     Discount
                     {bill.discountType === 'percentage' ? ` (${bill.discountValue}%)` : ' (Fixed)'}
                   </td>
-                  <td className="py-2.5 text-right text-green-700">- {formatCurrency(bill.discountAmount)}</td>
+                  <td className="py-2.5 text-right text-green-700">- {formatCurrency(bill.discountAmount ?? 0)}</td>
                 </tr>
               )}
             </tbody>
@@ -165,10 +175,10 @@ function SingleInvoice({
             <span>Subtotal</span>
             <span>{formatCurrency(bill.subtotal)}</span>
           </div>
-          {bill.serviceChargeAmount && bill.serviceChargeAmount > 0 && (
+          {(bill.serviceChargeAmount ?? 0) > 0 && (
             <div className="flex justify-between text-gray-600 py-1">
               <span>Service Charge ({bill.serviceChargeRate}%)</span>
-              <span>{formatCurrency(bill.serviceChargeAmount)}</span>
+              <span>{formatCurrency(bill.serviceChargeAmount ?? 0)}</span>
             </div>
           )}
           <div className="flex justify-between text-gray-600 py-1">
@@ -184,6 +194,18 @@ function SingleInvoice({
             <span className="text-gray-900">Total Amount</span>
             <span className="text-gray-900">{formatCurrency(bill.totalAmount)}</span>
           </div>
+          {collectedAmount(bill) > 0 && (
+            <>
+              <div className="flex justify-between text-green-700 py-1">
+                <span>Amount Paid{bill.advancePaid ? ` (incl. advance ${formatCurrency(bill.advancePaid)})` : ''}</span>
+                <span>- {formatCurrency(collectedAmount(bill))}</span>
+              </div>
+              <div className="flex justify-between font-semibold text-gray-900 py-1">
+                <span>Balance Due</span>
+                <span>{formatCurrency(balanceDue(bill))}</span>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Footer */}

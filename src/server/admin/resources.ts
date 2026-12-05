@@ -35,7 +35,15 @@ export const RESOURCES = {
   guests: { table: guests, sort: ['createdAt', 'desc'], create: true, remove: true },
   // Bookings are created through the `create-booking` action (guest upsert, price, room), never deleted.
   bookings: { table: bookings, sort: ['createdAt', 'desc'], create: false, remove: false },
-  bills: { table: bills, sort: ['generatedAt', 'desc'], create: true, remove: true },
+  // Bills are created and changed only through the bill actions (`create-bill`, `update-bill`,
+  // `bill-payment`), which work out every amount on the server. Every column is read-only here.
+  bills: {
+    table: bills,
+    sort: ['generatedAt', 'desc'],
+    create: false,
+    remove: true,
+    readonly: Object.keys(getTableColumns(bills)),
+  },
   maintenanceTickets: { table: maintenanceTickets, sort: ['raisedAt', 'desc'], create: true, remove: false },
   // Enquiries are created by the public form only.
   enquiries: { table: enquiries, sort: ['submittedAt', 'desc'], create: false, remove: true },

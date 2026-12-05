@@ -17,7 +17,8 @@
     "db:studio": "drizzle-kit studio",
     "admin:create": "tsx --env-file=${ENV_FILE:-.env.local} scripts/create-admin.ts",
     "db:seed": "tsx --env-file=${ENV_FILE:-.env.local} scripts/seed.ts",
-    "migrate:firestore": "tsx --env-file=${ENV_FILE:-.env.local} scripts/migrate-from-firestore.ts"
+    "migrate:firestore": "tsx --env-file=${ENV_FILE:-.env.local} scripts/migrate-from-firestore.ts",
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@genkit-ai/google-genai": "^1.28.0",

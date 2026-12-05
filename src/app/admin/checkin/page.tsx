@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { format, addDays, differenceInCalendarDays, parseISO } from 'date-fns';
 import { LogIn, LogOut, UserCheck, UserX, CheckCircle2, Plus } from 'lucide-react';
 
@@ -240,6 +241,7 @@ function WalkInDialog({
 
 export default function CheckinPage() {
   const { toast } = useToast();
+  const router = useRouter();
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [checkInBooking, setCheckInBooking] = useState<BookingWithId | null>(null);
   const [checkOutDone, setCheckOutDone] = useState<BookingWithId | null>(null);
@@ -269,13 +271,16 @@ export default function CheckinPage() {
     setCheckInBooking(booking);
   };
 
-  const handleCheckInConfirm = async (booking: BookingWithId, room: RoomWithId, paymentType: 'advance' | 'paylater') => {
+  const handleCheckInConfirm = async (booking: BookingWithId, room: RoomWithId, paymentType: 'advance' | 'paylater', advanceAmount?: number) => {
     setLoadingId(booking.id);
     try {
-      await admin.checkIn({ bookingId: booking.id, roomId: room.id, paymentType });
+      // The advance amount must travel with the check-in: the server records it and starts the draft bill.
+      await admin.checkIn({ bookingId: booking.id, roomId: room.id, paymentType, advanceAmount });
       toast({
         title: 'Checked In',
-        description: `${booking.guestName} → Room ${room.roomNumber}. Payment: ${paymentType === 'advance' ? 'Advance Paid' : 'Pay at Checkout'}.`
+        description: paymentType === 'advance' && advanceAmount
+          ? `${booking.guestName} → Room ${room.roomNumber}. Advance ₹${advanceAmount} collected. Draft bill created.`
+          : `${booking.guestName} → Room ${room.roomNumber}. Payment: Pay at Checkout.`
       });
       setCheckInBooking(null);
     } catch (err) {
@@ -288,8 +293,13 @@ export default function CheckinPage() {
   const handleCheckOut = async (booking: BookingWithId) => {
     setLoadingId(booking.id);
     try {
-      await admin.checkOut(booking.id);
-      setCheckOutDone(booking);
+      const { hasDraftBill } = await admin.checkOut(booking.id);
+      if (hasDraftBill) {
+        // A draft bill already exists (advance taken at check-in): go finalise it instead of making a second bill.
+        router.push(`/admin/bills?bookingId=${booking.id}`);
+      } else {
+        setCheckOutDone(booking);
+      }
     } catch (err) {
       toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Check-out failed. Try again.') });
     } finally {

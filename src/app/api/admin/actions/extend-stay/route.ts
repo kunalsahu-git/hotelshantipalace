@@ -1,10 +1,11 @@
 import { and, eq } from 'drizzle-orm';
 import * as z from 'zod';
 import { db } from '@/db';
-import { bills, bookings, rooms } from '@/db/schema';
+import { bills, bookings } from '@/db/schema';
 import { requireAdmin } from '@/lib/auth-server';
 import { badRequest, conflict, handle, json, notFound, readJson } from '@/server/http';
-import { currentTaxRate, findCategory, moneyRound } from '@/server/admin/shared';
+import { bookingRoomCharges } from '@/server/admin/shared';
+import { computeBill } from '@/lib/billing';
 import { isoDay } from '@/server/validators';
 import { nightsBetween } from '@/server/hotel';
 
@@ -14,7 +15,6 @@ const input = z.object({ bookingId: z.string().min(1), newCheckOut: isoDay });
 export const POST = handle(async (req: Request) => {
   await requireAdmin();
   const { bookingId, newCheckOut } = input.parse(await readJson(req));
-  const taxRate = await currentTaxRate();
 
   await db.transaction(async (tx) => {
     const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for('update');
@@ -25,10 +25,13 @@ export const POST = handle(async (req: Request) => {
     if (newCheckOut <= booking.checkOut) throw badRequest('New check-out must be after the current check-out.');
 
     const totalNights = nightsBetween(booking.checkIn, newCheckOut);
-    const perNight = booking.numberOfNights > 0 ? (booking.totalPrice ?? 0) / booking.numberOfNights : 0;
+    // Keep the quoted nightly rate (per night, across all rooms) and apply it to the longer stay.
+    const quoted = await bookingRoomCharges(booking);
+    const perNight = booking.numberOfNights > 0 ? quoted / booking.numberOfNights : 0;
+    const newTotal = Math.round(perNight * totalNights);
     await tx
       .update(bookings)
-      .set({ checkOut: newCheckOut, numberOfNights: totalNights, totalPrice: Math.round(perNight * totalNights) })
+      .set({ checkOut: newCheckOut, numberOfNights: totalNights, totalPrice: newTotal })
       .where(eq(bookings.id, booking.id));
 
     const [draft] = await tx
@@ -38,21 +41,29 @@ export const POST = handle(async (req: Request) => {
       .limit(1);
     if (!draft) return;
 
-    // The room's category sets the rate; fall back to the booking's category.
-    let categoryId = booking.categoryId;
-    if (booking.roomId) {
-      const [room] = await tx.select({ categoryId: rooms.categoryId }).from(rooms).where(eq(rooms.id, booking.roomId));
-      if (room) categoryId = room.categoryId;
-    }
-    const category = await findCategory(categoryId);
-    const roomCharges = category ? totalNights * category.basePrice : 0;
-    const extras = (draft.extraCharges ?? []).reduce((sum, e) => sum + (e.amount || 0), 0);
-    const subtotal = roomCharges + extras - (draft.discountAmount ?? 0);
-    const taxAmount = moneyRound((subtotal * taxRate) / 100);
+    // Recalculate with the rates the bill was created with (so its tax labels stay truthful) and
+    // re-apply its discount rule — a percentage discount follows the new total.
+    const math = computeBill({
+      roomCharges: newTotal,
+      extraCharges: draft.extraCharges,
+      discountType: draft.discountType ?? 'none',
+      discountValue: draft.discountValue,
+      serviceChargeRate: draft.serviceChargeRate,
+      taxRate: draft.taxRate,
+    });
 
     await tx
       .update(bills)
-      .set({ checkOut: newCheckOut, numberOfNights: totalNights, roomCharges, subtotal, taxAmount, totalAmount: subtotal + taxAmount })
+      .set({
+        checkOut: newCheckOut,
+        numberOfNights: totalNights,
+        roomCharges: newTotal,
+        discountAmount: draft.discountType ? math.discountAmount : draft.discountAmount,
+        subtotal: math.subtotal,
+        serviceChargeAmount: draft.serviceChargeRate ? math.serviceChargeAmount : draft.serviceChargeAmount,
+        taxAmount: math.taxAmount,
+        totalAmount: math.totalAmount,
+      })
       .where(eq(bills.id, draft.id));
   });
 

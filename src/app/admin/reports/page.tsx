@@ -1,10 +1,11 @@
 'use client';
 
 import { useMemo } from 'react';
-import { format, parseISO, subMonths, startOfMonth, endOfMonth } from 'date-fns';
+import { format, parseISO, startOfMonth, endOfMonth } from 'date-fns';
 import { BarChart3, TrendingUp, IndianRupee, BedDouble, Users, Calendar, Star, LucideIcon } from 'lucide-react';
 
 import { useAdminCollection } from '@/lib/admin-api';
+import { collectedAmount } from '@/lib/billing';
 import type { Bill, Booking, Room } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -12,6 +13,25 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
+
+const HOTEL_TZ = 'Asia/Kolkata';
+
+/** 'yyyy-MM' of an instant in the hotel's timezone, so a bill made at 1 a.m. on the 1st counts in the new month. */
+function hotelMonthKey(value: unknown): string {
+  const d = new Date(value as string);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: HOTEL_TZ, year: 'numeric', month: '2-digit' }).formatToParts(d);
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? '';
+  return `${get('year')}-${get('month')}`;
+}
+
+/** The month key `back` months before `key` ('yyyy-MM'), plus a label such as "Dec 26". */
+function monthBefore(key: string, back: number) {
+  const [y, m] = key.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 - back, 1));
+  const k = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  return { key: k, label: format(new Date(d.getUTCFullYear(), d.getUTCMonth(), 1), 'MMM yy') };
+}
 
 function formatCurrency(amount: number) {
   return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
@@ -57,44 +77,26 @@ export default function ReportsPage() {
 
   const isLoading = billsLoading || bookingsLoading;
 
-  const today = new Date();
-  const thisMonthStr = format(today, 'yyyy-MM');
-  const lastMonthStr = format(subMonths(today, 1), 'yyyy-MM');
+  const thisMonthStr = hotelMonthKey(new Date());
+  const lastMonthStr = monthBefore(thisMonthStr, 1).key;
 
   // ── Revenue metrics ──────────────────────────────────────────────────────────
+  // Revenue = money actually received (advances and part-payments included); void bills count as nothing.
   const paidBills = useMemo(
-    () => (bills ?? []).filter(b => b.paymentStatus === 'paid' || b.paymentStatus === 'partial'),
+    () => (bills ?? []).filter(b => collectedAmount(b) > 0),
     [bills]
   );
 
   const totalRevenue = useMemo(
-    () => paidBills.reduce((sum, b) => sum + (b.paymentStatus === 'partial' && b.paidAmount != null ? b.paidAmount : b.totalAmount), 0),
+    () => paidBills.reduce((sum, b) => sum + collectedAmount(b), 0),
     [paidBills]
   );
 
-  const thisMonthRevenue = useMemo(
-    () => paidBills
-      .filter(b => {
-        const d = b.generatedAt;
-        if (!d) return false;
-        const str = typeof d === 'string' ? d : (d as any)?.toDate?.()?.toISOString?.() ?? '';
-        return str.startsWith(thisMonthStr);
-      })
-      .reduce((sum, b) => sum + (b.paymentStatus === 'partial' && b.paidAmount != null ? b.paidAmount : b.totalAmount), 0),
-    [paidBills, thisMonthStr]
-  );
+  const revenueIn = (monthKey: string) =>
+    paidBills.filter(b => hotelMonthKey(b.generatedAt) === monthKey).reduce((sum, b) => sum + collectedAmount(b), 0);
 
-  const lastMonthRevenue = useMemo(
-    () => paidBills
-      .filter(b => {
-        const d = b.generatedAt;
-        if (!d) return false;
-        const str = typeof d === 'string' ? d : (d as any)?.toDate?.()?.toISOString?.() ?? '';
-        return str.startsWith(lastMonthStr);
-      })
-      .reduce((sum, b) => sum + (b.paymentStatus === 'partial' && b.paidAmount != null ? b.paidAmount : b.totalAmount), 0),
-    [paidBills, lastMonthStr]
-  );
+  const thisMonthRevenue = useMemo(() => revenueIn(thisMonthStr), [paidBills, thisMonthStr]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lastMonthRevenue = useMemo(() => revenueIn(lastMonthStr), [paidBills, lastMonthStr]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Booking metrics ──────────────────────────────────────────────────────────
   const totalBookings = bookings?.length ?? 0;
@@ -113,25 +115,16 @@ export default function ReportsPage() {
 
   // ── Monthly revenue (last 6 months) ─────────────────────────────────────────
   const monthlyRevenue = useMemo(() => {
-    const now = new Date();
     const months: { label: string; key: string; amount: number }[] = [];
     for (let i = 5; i >= 0; i--) {
-      const d = subMonths(now, i);
-      const key = format(d, 'yyyy-MM');
-      const label = format(d, 'MMM yy');
+      const { key, label } = monthBefore(thisMonthStr, i);
       const amount = paidBills
-        .filter(b => {
-          if (!b.generatedAt) return false;
-          const str = typeof b.generatedAt === 'string'
-            ? b.generatedAt
-            : (b.generatedAt as any)?.toDate?.()?.toISOString?.() ?? '';
-          return str.startsWith(key);
-        })
-        .reduce((s, b) => s + (b.paymentStatus === 'partial' && b.paidAmount != null ? b.paidAmount : b.totalAmount), 0);
+        .filter(b => hotelMonthKey(b.generatedAt) === key)
+        .reduce((sum, b) => sum + collectedAmount(b), 0);
       months.push({ label, key, amount });
     }
     return months;
-  }, [paidBills]);
+  }, [paidBills, thisMonthStr]);
 
   const maxMonthlyAmount = Math.max(...monthlyRevenue.map(m => m.amount), 1);
 
@@ -139,12 +132,12 @@ export default function ReportsPage() {
   const revenueByCategory = useMemo(() => {
     const map = new Map<string, { name: string; revenue: number; bookings: number; nights: number }>();
     (bills ?? []).forEach(b => {
-      if (b.paymentStatus === 'unpaid' || b.paymentStatus === 'void') return;
-      const name = (bookings ?? []).find(bk => bk.id === b.bookingId)?.categoryName
-        ?? (bills as any)?.categoryName
-        ?? 'Unknown';
+      const received = collectedAmount(b);
+      if (received <= 0) return;
+      // The bill doesn't store its category, so look it up through its booking.
+      const name = (bookings ?? []).find(bk => bk.id === b.bookingId)?.categoryName ?? 'Unknown';
       const existing = map.get(name) ?? { name, revenue: 0, bookings: 0, nights: 0 };
-      existing.revenue += b.paymentStatus === 'partial' && b.paidAmount != null ? b.paidAmount : b.totalAmount;
+      existing.revenue += received;
       existing.bookings += 1;
       existing.nights += b.numberOfNights ?? 0;
       map.set(name, existing);
@@ -180,7 +173,7 @@ export default function ReportsPage() {
         <StatCard
           title="Total Revenue"
           value={formatCurrency(totalRevenue)}
-          sub="All paid bills"
+          sub="Money received, advances included"
           icon={IndianRupee}
           loading={isLoading}
         />
@@ -235,7 +228,7 @@ export default function ReportsPage() {
       <Card>
         <CardHeader>
           <CardTitle>Monthly Revenue</CardTitle>
-          <CardDescription>Last 6 months — paid bills only</CardDescription>
+          <CardDescription>Last 6 months — money received, by month the bill was created</CardDescription>
         </CardHeader>
         <CardContent>
           {isLoading ? (
