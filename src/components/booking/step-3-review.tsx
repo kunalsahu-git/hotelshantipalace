@@ -1,45 +1,55 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { useFormContext } from 'react-hook-form';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { format, differenceInDays } from 'date-fns';
+import { format } from 'date-fns';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Honeypot } from '@/components/honeypot';
 import type { BookingFormData } from '@/lib/schemas';
 import type { RoomCategory } from '@/lib/types';
 import { errorMessage, postJson } from '@/lib/api-client';
+import { estimateStay, formatINR, nightsBetween, toDay, type Pricing } from '@/lib/format';
 import { useToast } from '@/hooks/use-toast';
 import { ArrowLeft, PartyPopper } from 'lucide-react';
 
-export function Step3Review({ prevStep, allRooms }: { prevStep: () => void; allRooms: RoomCategory[] }) {
-  const { getValues } = useFormContext<BookingFormData>();
+/** `data` is the already-validated form (trimmed and coerced by the schema) handed over by the wizard. */
+export function Step3Review({
+  prevStep,
+  allRooms,
+  data,
+  pricing,
+}: {
+  prevStep: () => void;
+  allRooms: RoomCategory[];
+  data: BookingFormData | null;
+  pricing: Pricing;
+}) {
   const router = useRouter();
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const honeypot = useRef<HTMLInputElement>(null);
 
-  const data = getValues();
-  const room = allRooms.find((r) => r.id === data.categoryId);
-  
-  if (!room || !data.checkIn || !data.checkOut) {
-    // This should not happen if steps are followed correctly.
+  const room = data ? allRooms.find((r) => r.id === data.categoryId) : undefined;
+
+  if (!data || !room) {
+    // Only reachable if the wizard state was lost; send the guest back instead of submitting bad data.
     return (
       <div className="text-center">
-        <p className="text-destructive mb-4">Something went wrong. Please go back and fill out the form correctly.</p>
+        <p className="text-destructive mb-4">Something went wrong. Please go back and check your details.</p>
         <Button type="button" variant="outline" size="lg" onClick={prevStep}>
           <ArrowLeft className="mr-2 h-5 w-5" /> Go Back
         </Button>
       </div>
     );
   }
-  
-  const numberOfNights = differenceInDays(data.checkOut, data.checkIn);
-  const numberOfRooms = data.numberOfRooms || 1;
-  const totalPrice = numberOfNights * room.basePrice * numberOfRooms;
 
+  const numberOfNights = nightsBetween(data.checkIn, data.checkOut);
+  const numberOfRooms = data.numberOfRooms || 1;
+  const estimate = estimateStay(room.basePrice, numberOfNights, numberOfRooms, pricing);
 
   const handleConfirmBooking = async () => {
     setIsSubmitting(true);
@@ -53,11 +63,11 @@ export function Step3Review({ prevStep, allRooms }: { prevStep: () => void; allR
         numberOfRooms,
         specialRequests: data.specialRequests || '',
         categoryId: room.id,
-        checkIn: format(data.checkIn, 'yyyy-MM-dd'),
-        checkOut: format(data.checkOut, 'yyyy-MM-dd'),
+        checkIn: toDay(data.checkIn),
+        checkOut: toDay(data.checkOut),
         website: honeypot.current?.value ?? '',
       });
-      router.push(`/booking-confirmed?id=${id}`);
+      router.push(`/booking-confirmed?id=${encodeURIComponent(id)}`);
     } catch (err) {
       toast({
         variant: 'destructive',
@@ -70,16 +80,7 @@ export function Step3Review({ prevStep, allRooms }: { prevStep: () => void; allR
 
   return (
     <div className="space-y-8">
-      {/* Spam trap: invisible to people, tempting to bots. */}
-      <input
-        ref={honeypot}
-        type="text"
-        name="website"
-        tabIndex={-1}
-        autoComplete="off"
-        aria-hidden="true"
-        className="absolute -left-[9999px] h-0 w-0 opacity-0"
-      />
+      <Honeypot ref={honeypot} />
       <div>
         <h2 className="text-2xl font-bold">Review & Confirm</h2>
         <p className="text-muted-foreground">Please review your booking details before confirming.</p>
@@ -114,9 +115,30 @@ export function Step3Review({ prevStep, allRooms }: { prevStep: () => void; allR
                 </>
             )}
              <hr />
-             <div className="flex justify-between items-center font-bold text-xl">
-                <span>Estimated Total</span>
-                <span className="text-primary">₹{totalPrice.toLocaleString()}</span>
+             <div className="space-y-1">
+               <div className="flex justify-between text-muted-foreground text-sm">
+                 <span>{formatINR(room.basePrice)} × {numberOfNights} night{numberOfNights > 1 ? 's' : ''} × {numberOfRooms} room{numberOfRooms > 1 ? 's' : ''}</span>
+                 <span>{formatINR(estimate.roomCharges)}</span>
+               </div>
+               {estimate.serviceChargeAmount > 0 && (
+                 <div className="flex justify-between text-muted-foreground text-sm">
+                   <span>Service charge ({pricing.serviceChargeRate}%)</span>
+                   <span>{formatINR(estimate.serviceChargeAmount)}</span>
+                 </div>
+               )}
+               {estimate.taxAmount > 0 && (
+                 <div className="flex justify-between text-muted-foreground text-sm">
+                   <span>GST ({pricing.taxRate}%)</span>
+                   <span>{formatINR(estimate.taxAmount)}</span>
+                 </div>
+               )}
+               <div className="flex justify-between items-center font-bold text-xl pt-2">
+                  <span>Estimated Total</span>
+                  <span className="text-primary">{formatINR(estimate.total)}</span>
+               </div>
+               {!estimate.hasExtras && (
+                 <p className="text-xs text-muted-foreground">+ taxes extra, if applicable. The final bill is settled at the hotel.</p>
+               )}
              </div>
         </CardContent>
       </Card>
@@ -128,6 +150,12 @@ export function Step3Review({ prevStep, allRooms }: { prevStep: () => void; allR
             Your booking request will be confirmed by our team. You can pay at the hotel during check-in or check-out.
           </AlertDescription>
         </Alert>
+
+      <p className="text-xs text-muted-foreground">
+        By confirming, you agree to our{' '}
+        <Link href="/terms" target="_blank" className="underline hover:text-primary">Terms of Service</Link> and{' '}
+        <Link href="/privacy" target="_blank" className="underline hover:text-primary">Privacy Policy</Link>.
+      </p>
 
       <div className="flex justify-between">
         <Button type="button" variant="outline" size="lg" onClick={prevStep} disabled={isSubmitting}>

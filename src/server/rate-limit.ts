@@ -11,9 +11,17 @@ import { NextResponse } from 'next/server';
 const hits = new Map<string, number[]>();
 let lastSweep = 0;
 
+/**
+ * Caller's IP. Netlify sets `x-nf-client-connection-ip` itself (clients can't forge it). Otherwise
+ * take the LAST x-forwarded-for entry — the one appended by our own proxy — because the first
+ * entries are whatever the client chose to send.
+ */
 export function clientIp(req: Request): string {
+  const nf = req.headers.get('x-nf-client-connection-ip')?.trim();
+  if (nf) return nf;
   const fwd = req.headers.get('x-forwarded-for');
-  return (fwd?.split(',')[0] ?? req.headers.get('x-real-ip') ?? 'unknown').trim();
+  const last = fwd?.split(',').at(-1)?.trim();
+  return last || req.headers.get('x-real-ip')?.trim() || 'unknown';
 }
 
 /** Returns a 429 response if the caller is over the limit, otherwise null. */

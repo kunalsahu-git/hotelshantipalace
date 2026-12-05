@@ -1,9 +1,8 @@
 'use client';
 
-import { useMemo } from 'react';
 import Image from 'next/image';
-import Autoplay from 'embla-carousel-autoplay';
 import { Carousel, CarouselContent, CarouselItem } from '@/components/ui/carousel';
+import { AutoplayToggle, useCarouselAutoplay } from '@/hooks/use-carousel-autoplay';
 
 const ads = [
   {
@@ -30,10 +29,13 @@ const ads = [
 ];
 
 export function AdBannerCarousel() {
-  const adPlugin = useMemo(() => Autoplay({ delay: 4000, stopOnInteraction: false }), []);
+  const { plugins, setApi, playing, toggle, canAutoplay } = useCarouselAutoplay(4000);
 
   return (
-    <Carousel opts={{ loop: true, align: 'center' }} plugins={[adPlugin]} className="w-full">
+    <Carousel opts={{ loop: true, align: 'center' }} plugins={plugins} setApi={setApi} className="w-full">
+      {canAutoplay && (
+        <AutoplayToggle playing={playing} onToggle={toggle} label="promotions slideshow" className="absolute left-1 top-1 z-10 h-6 w-6" />
+      )}
       <CarouselContent>
         {ads.map((ad, i) => (
           <CarouselItem key={i}>

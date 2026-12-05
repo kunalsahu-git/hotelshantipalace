@@ -1,7 +1,7 @@
 'use client';
 
 import { useFormContext } from 'react-hook-form';
-import { format, differenceInDays } from 'date-fns';
+import { format, addDays } from 'date-fns';
 import { Button } from '@/components/ui/button';
 import {
   FormField,
@@ -12,13 +12,14 @@ import {
 } from '@/components/ui/form';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Card, CardContent } from '@/components/ui/card';
-import Image from 'next/image';
+import { SafeImage } from '@/components/safe-image';
 import type { BookingFormData } from '@/lib/schemas';
 import type { RoomCategory } from '@/lib/types';
 import { Calendar } from '../ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { CalendarIcon, ArrowLeft, ArrowRight, Users, Wifi, Tv, Wind } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { capacityFor, estimateStay, formatINR, minBookableDate, nightsBetween, type Pricing } from '@/lib/format';
 import { Badge } from '../ui/badge';
 
 const amenityIcons: { [key: string]: React.ElementType } = {
@@ -27,17 +28,20 @@ const amenityIcons: { [key: string]: React.ElementType } = {
     'Air Conditioning': Wind,
 };
 
-export function Step2RoomSelection({ prevStep, nextStep, allRooms }: { prevStep: () => void; nextStep: () => void; allRooms: RoomCategory[] }) {
-  const { control, watch, formState: { errors } } = useFormContext<BookingFormData>();
+export function Step2RoomSelection({ prevStep, nextStep, allRooms, pricing }: { prevStep: () => void; nextStep: () => void; allRooms: RoomCategory[]; pricing: Pricing }) {
+  const { control, watch, getValues, setValue, formState: { errors } } = useFormContext<BookingFormData>();
+  const minDate = minBookableDate();
 
   const checkIn = watch('checkIn');
   const checkOut = watch('checkOut');
   const selectedRoomId = watch('categoryId');
-  const numberOfRooms = watch('numberOfRooms') || 1;
+  const numberOfRooms = Number(watch('numberOfRooms')) || 1;
+  const numberOfGuests = Number(watch('numberOfGuests')) || 1;
 
   const selectedRoom = allRooms.find(r => r.id === selectedRoomId);
-  const numberOfNights = checkIn && checkOut && checkOut > checkIn ? differenceInDays(checkOut, checkIn) : 0;
-  const totalPrice = selectedRoom && numberOfNights > 0 ? selectedRoom.basePrice * numberOfNights * numberOfRooms : 0;
+  const numberOfNights = checkIn && checkOut && checkOut > checkIn ? nightsBetween(checkIn, checkOut) : 0;
+  const estimate = selectedRoom && numberOfNights > 0 ? estimateStay(selectedRoom.basePrice, numberOfNights, numberOfRooms, pricing) : null;
+  const tooManyGuests = !!selectedRoom && numberOfGuests > capacityFor(selectedRoom.maxOccupancy, numberOfRooms);
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); nextStep(); }} className="space-y-8">
@@ -63,7 +67,19 @@ export function Step2RoomSelection({ prevStep, nextStep, allRooms }: { prevStep:
                   </FormControl>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar mode="single" selected={field.value} onSelect={field.onChange} disabled={(date) => date < new Date(new Date().setHours(0, 0, 0, 0))} autoFocus />
+                  <Calendar
+                    mode="single"
+                    selected={field.value}
+                    onSelect={(date) => {
+                      field.onChange(date);
+                      // Check-out must stay after check-in.
+                      const out = getValues('checkOut');
+                      if (date && out && out <= date) setValue('checkOut', undefined as unknown as Date);
+                    }}
+                    defaultMonth={field.value ?? minDate}
+                    disabled={(date) => date < minDate}
+                    autoFocus
+                  />
                 </PopoverContent>
               </Popover>
               <FormMessage />
@@ -86,7 +102,14 @@ export function Step2RoomSelection({ prevStep, nextStep, allRooms }: { prevStep:
                   </FormControl>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar mode="single" selected={field.value} onSelect={field.onChange} disabled={(date) => date <= (checkIn || new Date())} autoFocus />
+                  <Calendar
+                    mode="single"
+                    selected={field.value}
+                    onSelect={field.onChange}
+                    defaultMonth={field.value ?? checkIn ?? minDate}
+                    disabled={(date) => date < addDays(checkIn || minDate, 1)}
+                    autoFocus
+                  />
                 </PopoverContent>
               </Popover>
               <FormMessage />
@@ -112,13 +135,13 @@ export function Step2RoomSelection({ prevStep, nextStep, allRooms }: { prevStep:
                         <Card className={cn("cursor-pointer hover:border-primary", field.value === room.id && "border-2 border-primary ring-2 ring-primary ring-offset-2")}>
                              <div className="grid grid-cols-1 md:grid-cols-3 gap-0">
                                 <div className="relative md:col-span-1 min-h-[180px] md:min-h-full">
-                                    <Image src={room.photoUrl} alt={room.name} fill className="object-cover rounded-t-lg md:rounded-l-lg md:rounded-t-none" data-ai-hint={room.imageHint} sizes="(max-width: 768px) 100vw, 33vw" />
+                                    <SafeImage src={room.photoUrl} alt={room.name} fill className="object-cover rounded-t-lg md:rounded-l-lg md:rounded-t-none" data-ai-hint={room.imageHint} sizes="(max-width: 768px) 100vw, 33vw" />
                                 </div>
                                 <div className="md:col-span-2 p-4 flex flex-col">
                                     <h3 className="text-xl font-bold">{room.name}</h3>
                                      <div className="flex items-center gap-2 my-2">
                                         <Users className="w-4 h-4 text-muted-foreground" />
-                                        <span className="text-sm text-muted-foreground">Up to {room.maxOccupancy} guests</span>
+                                        <span className="text-sm text-muted-foreground">Up to {room.maxOccupancy} guests per room</span>
                                     </div>
                                     <div className="flex flex-wrap gap-2 mt-2">
                                         {room.amenities.map((amenity) => {
@@ -126,7 +149,7 @@ export function Step2RoomSelection({ prevStep, nextStep, allRooms }: { prevStep:
                                             return Icon ? <Badge key={amenity} variant="secondary" className="gap-1.5"><Icon className="w-3.5 h-3.5" /> {amenity}</Badge> : null;
                                         })}
                                     </div>
-                                     <p className="text-lg font-bold text-primary mt-auto pt-2">₹{room.basePrice.toLocaleString()}/night</p>
+                                     <p className="text-lg font-bold text-primary mt-auto pt-2">{formatINR(room.basePrice)}/night</p>
                                 </div>
                              </div>
                         </Card>
@@ -140,14 +163,22 @@ export function Step2RoomSelection({ prevStep, nextStep, allRooms }: { prevStep:
         )}
       />
 
-      {totalPrice > 0 && (
+      {tooManyGuests && !errors.categoryId && selectedRoom && (
+        <p role="alert" className="text-sm font-medium text-destructive">
+          {selectedRoom.name} sleeps up to {selectedRoom.maxOccupancy} guest{selectedRoom.maxOccupancy > 1 ? 's' : ''} per room, so {numberOfRooms} room{numberOfRooms > 1 ? 's' : ''} can
+          hold {capacityFor(selectedRoom.maxOccupancy, numberOfRooms)} at most, but your booking has {numberOfGuests}. Go back to add rooms or reduce guests, or choose a larger room.
+        </p>
+      )}
+
+      {estimate && (
         <Card className="bg-primary/5">
           <CardContent className="p-4 flex justify-between items-center">
-            <p className="font-semibold text-lg">Price Breakdown</p>
+            <p className="font-semibold text-lg">Price Estimate</p>
             <p className="text-right">
-              <span className="font-bold text-xl">₹{totalPrice.toLocaleString()}</span><br/>
+              <span className="font-bold text-xl">{formatINR(estimate.total)}</span><br/>
               <span className="text-muted-foreground text-sm">
-                {numberOfRooms} room{numberOfRooms > 1 ? 's' : ''} × {numberOfNights} night{numberOfNights > 1 ? 's' : ''} × ₹{selectedRoom?.basePrice.toLocaleString()}
+                {numberOfRooms} room{numberOfRooms > 1 ? 's' : ''} × {numberOfNights} night{numberOfNights > 1 ? 's' : ''} × {formatINR(selectedRoom?.basePrice ?? 0)}
+                {estimate.hasExtras ? ' + service charge & GST' : ' + taxes extra, if applicable'}
               </span>
             </p>
           </CardContent>

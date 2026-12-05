@@ -1,8 +1,16 @@
+import type { Metadata } from 'next';
 import Image from 'next/image';
 import { Bed, Users, ShieldCheck } from 'lucide-react';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
 import { LotusIcon } from '@/components/icons/lotus-icon';
 import { ImageGallery } from '@/components/about/image-gallery';
+
+export const metadata: Metadata = {
+  title: 'About Us',
+  description: 'The story behind Hotel Shanti Palace: a calm, welcoming place to stay, built around peace and heartfelt hospitality.',
+  alternates: { canonical: '/about' },
+  openGraph: { title: 'About Us | Hotel Shanti Palace', url: '/about' },
+};
 
 const heroImage = PlaceHolderImages.find(p => p.id === 'about-hero');
 
@@ -41,7 +49,7 @@ export default function AboutPage() {
         {heroImage && (
           <Image
             src={heroImage.imageUrl}
-            alt="The serene exterior of Hotel Shanti Palace"
+            alt="Hotel Shanti Palace"
             fill
             className="object-cover"
             priority
@@ -66,7 +74,7 @@ export default function AboutPage() {
               Hotel Shanti Palace was born from a simple vision: to create a sanctuary of peace in the heart of the city. We believe that true luxury lies not in opulence, but in tranquility and heartfelt hospitality. Our journey began with the desire to offer a space where weary travelers could find rest, and curious explorers could find a welcoming base.
             </p>
             <p>
-              Our name, &ldquo;Shanti,&rdquo; means peace in Sanskrit, and it is the guiding principle behind everything we do. From the carefully curated design of our rooms to the quiet corners of our garden, every detail is intended to soothe the mind and soul. We are more than just a hotel; we are a family dedicated to making your stay a memorable experience of comfort and calm.
+              Our name, &ldquo;Shanti,&rdquo; means peace in Sanskrit, and it is the guiding principle behind everything we do. From the design of our rooms to the way we welcome you, every detail is intended to soothe the mind and soul. We are more than just a hotel; we are a family dedicated to making your stay a memorable experience of comfort and calm.
             </p>
           </div>
         </div>

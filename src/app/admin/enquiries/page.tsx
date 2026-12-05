@@ -1,8 +1,9 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { errorMessage } from '@/lib/api-client';
 import { format } from 'date-fns';
-import { MessageSquare, Trash2, Eye, CheckCheck, MailOpen, CalendarDays, CalendarPlus } from 'lucide-react';
+import { MessageSquare, Trash2, Eye, CheckCheck, MailOpen, CalendarDays, CalendarPlus, AlertTriangle } from 'lucide-react';
 import { NewBookingDialog } from '@/components/admin/new-booking-dialog';
 import { Input } from '@/components/ui/input';
 import {
@@ -17,6 +18,7 @@ import type { Enquiry } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -53,9 +55,9 @@ export default function EnquiriesPage() {
   const [statusFilter, setStatusFilter] = useState<Enquiry['status'] | 'all'>('all');
   const [dateFrom, setDateFrom] = useState('');
 
-  const { data: enquiries, isLoading } = useAdminCollection<Enquiry>('enquiries', { sort: 'submittedAt', dir: 'desc' });
+  const { data: enquiries, isLoading, error, refresh } = useAdminCollection<Enquiry>('enquiries', { sort: 'submittedAt', dir: 'desc' });
 
-  const failed = () => toast({ variant: 'destructive', title: 'Update failed', description: 'Please try again.' });
+  const failed = (err?: unknown) => toast({ variant: 'destructive', title: 'Update failed', description: errorMessage(err, 'Please try again.') });
 
   const handleOpen = async (enquiry: EnquiryWithId) => {
     setSelected(enquiry);
@@ -69,8 +71,8 @@ export default function EnquiriesPage() {
       await admin.update('enquiries', id, { status: 'responded' });
       toast({ title: 'Marked as Responded' });
       setSelected(null);
-    } catch {
-      failed();
+    } catch (err) {
+      failed(err);
     }
   };
 
@@ -79,8 +81,21 @@ export default function EnquiriesPage() {
       await admin.remove('enquiries', id);
       toast({ title: 'Enquiry Deleted' });
       setSelected(null);
-    } catch {
-      failed();
+    } catch (err) {
+      failed(err);
+    }
+  };
+
+  // Stable object so the booking dialog only applies the prefill once per enquiry.
+  const prefill = useMemo(
+    () => (convertEnquiry ? { name: convertEnquiry.name, email: convertEnquiry.email, phone: convertEnquiry.phone } : undefined),
+    [convertEnquiry]
+  );
+
+  const handleBookingCreated = () => {
+    if (!convertEnquiry) return;
+    if (convertEnquiry.status !== 'responded') {
+      admin.update('enquiries', convertEnquiry.id, { status: 'responded' }).catch(failed);
     }
   };
 
@@ -90,8 +105,8 @@ export default function EnquiriesPage() {
     if (search) {
       const q = search.toLowerCase();
       result = result.filter(e =>
-        e.name.toLowerCase().includes(q) ||
-        e.email.toLowerCase().includes(q) ||
+        (e.name ?? '').toLowerCase().includes(q) ||
+        (e.email ?? '').toLowerCase().includes(q) ||
         (e.phone ?? '').includes(q)
       );
     }
@@ -104,7 +119,7 @@ export default function EnquiriesPage() {
     return result;
   }, [enquiries, statusFilter, search, dateFrom]);
 
-  const { page, setPage, pageSize, setPageSize, paginatedItems: pageEnquiries, totalItems, totalPages, showPagination } = usePagination(filteredEnquiries);
+  const { page, setPage, pageSize, setPageSize, paginatedItems: pageEnquiries, totalItems, totalPages, showPagination } = usePagination(filteredEnquiries, 25, `${search}|${statusFilter}|${dateFrom}`);
 
   const newCount = enquiries?.filter(e => e.status === 'new').length ?? 0;
 
@@ -121,6 +136,17 @@ export default function EnquiriesPage() {
         </div>
       </div>
 
+      {error && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>Could not load enquiries</AlertTitle>
+          <AlertDescription className="flex items-center justify-between gap-4">
+            <span>{error.message || 'Something went wrong.'}</span>
+            <Button variant="outline" size="sm" onClick={() => void refresh()}>Retry</Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       <Card>
         <CardHeader>
           <CardTitle>Guest Messages</CardTitle>
@@ -131,12 +157,13 @@ export default function EnquiriesPage() {
           <div className="flex flex-wrap gap-2 mb-4">
             <Input
               placeholder="Search name, email, phone..."
+              aria-label="Search enquiries"
               value={search}
               onChange={e => setSearch(e.target.value)}
               className="h-8 w-56"
             />
             <Select value={statusFilter} onValueChange={v => { setStatusFilter(v as Enquiry['status'] | 'all'); setPage(1); }}>
-              <SelectTrigger className="h-8 w-36"><SelectValue placeholder="Status" /></SelectTrigger>
+              <SelectTrigger className="h-8 w-36" aria-label="Filter by status"><SelectValue placeholder="Status" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All Statuses</SelectItem>
                 <SelectItem value="new">New</SelectItem>
@@ -149,6 +176,7 @@ export default function EnquiriesPage() {
               <span className="text-xs text-muted-foreground whitespace-nowrap">Received from</span>
               <input
                 type="date"
+                aria-label="Received from date"
                 value={dateFrom}
                 onChange={e => setDateFrom(e.target.value)}
                 className="bg-transparent text-sm outline-none w-[116px] text-foreground"
@@ -179,7 +207,7 @@ export default function EnquiriesPage() {
                   </TableRow>
                 ))}
 
-              {!isLoading && filteredEnquiries.length === 0 && (
+              {!isLoading && !error && filteredEnquiries.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="h-32 text-center text-muted-foreground">
                     <MessageSquare className="h-10 w-10 mx-auto mb-2 opacity-30" />
@@ -205,12 +233,12 @@ export default function EnquiriesPage() {
                     <TableCell><StatusBadge status={e.status} /></TableCell>
                     <TableCell className="text-right">
                       <div className="flex gap-1 justify-end">
-                        <Button size="sm" variant="ghost" onClick={() => handleOpen(e)}>
+                        <Button size="sm" variant="ghost" onClick={() => handleOpen(e)} aria-label={`View enquiry from ${e.name}`} title="View enquiry">
                           <Eye className="h-4 w-4" />
                         </Button>
                         <AlertDialog>
                           <AlertDialogTrigger asChild>
-                            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive hover:bg-destructive/10">
+                            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive hover:bg-destructive/10" aria-label={`Delete enquiry from ${e.name}`} title="Delete enquiry">
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </AlertDialogTrigger>
@@ -257,11 +285,8 @@ export default function EnquiriesPage() {
       <NewBookingDialog
         open={!!convertEnquiry}
         onOpenChange={open => !open && setConvertEnquiry(null)}
-        prefill={{
-          name: convertEnquiry?.name,
-          email: convertEnquiry?.email,
-          phone: convertEnquiry?.phone,
-        }}
+        prefill={prefill}
+        onCreated={handleBookingCreated}
       />
 
       {/* View Enquiry Dialog */}

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
-import { format, parseISO, differenceInDays, isValid } from 'date-fns';
+import { useRouter } from 'next/navigation';
+import { format, parseISO, differenceInCalendarDays, isValid } from 'date-fns';
 import {
   LogIn,
   LogOut,
@@ -25,7 +26,11 @@ import * as z from 'zod';
 import Link from 'next/link';
 import { admin, useAdminCollection } from '@/lib/admin-api';
 import { errorMessage } from '@/lib/api-client';
-import type { Booking, Room } from '@/lib/types';
+import type { Bill, Booking, Room } from '@/lib/types';
+import { hotelToday } from '@/lib/hotel-time';
+import { useRoomCategories } from '@/hooks/use-room-categories';
+import { ConfirmActionDialog } from '@/components/admin/confirm-action-dialog';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { toDate } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -72,11 +77,13 @@ function StatusBadge({ status }: { status: Booking['status'] }) {
   }
 }
 
-function SourceBadge({ source }: { source: Booking['source'] }) {
+function SourceBadge({ source, bookingType }: { source: Booking['source']; bookingType?: Booking['bookingType'] }) {
+  // 'source' says where the booking came from; 'bookingType' says whether it was a walk-in or booked ahead.
+  const label = source === 'website' ? 'Website' : bookingType === 'walkin' ? 'Walk-in' : 'Staff (advance)';
   return (
     <Badge variant="outline" className="gap-1 font-normal">
       {source === 'website' ? <Globe className="h-3 w-3" /> : <Handshake className="h-3 w-3" />}
-      {source === 'website' ? 'Website' : 'Walk-in'}
+      {label}
     </Badge>
   );
 }
@@ -106,7 +113,7 @@ function ViewBookingDialog({
           {/* Status row */}
           <div className="flex items-center gap-2 flex-wrap">
             <StatusBadge status={b.status} />
-            <SourceBadge source={b.source} />
+            <SourceBadge source={b.source} bookingType={b.bookingType} />
             <Badge variant="outline" className="capitalize font-normal">{b.bookingType}</Badge>
           </div>
 
@@ -188,7 +195,9 @@ function ViewBookingDialog({
 const EditBookingSchema = z.object({
   checkIn: z.date({ required_error: 'Select a check-in date.' }),
   checkOut: z.date({ required_error: 'Select a check-out date.' }),
-  numberOfGuests: z.coerce.number().min(1).max(20),
+  numberOfGuests: z.coerce.number({ invalid_type_error: 'Enter the number of guests.' })
+    .int('Guests must be a whole number.')
+    .min(1, 'At least one guest is required.'),
   specialRequests: z.string().optional(),
 }).refine(d => d.checkOut > d.checkIn, {
   message: 'Check-out must be after check-in.',
@@ -206,6 +215,7 @@ function EditBookingDialog({
   onOpenChange: (v: boolean) => void;
 }) {
   const { toast } = useToast();
+  const { categories } = useRoomCategories();
 
   const form = useForm<EditBookingData>({
     resolver: zodResolver(EditBookingSchema),
@@ -227,19 +237,25 @@ function EditBookingDialog({
 
   if (!booking) return null;
 
+  const category = categories.find(c => c.id === booking.categoryId);
+  const maxGuests = category ? category.maxOccupancy * Math.max(1, booking.numberOfRooms ?? 1) : undefined;
+
   const onSubmit = async (data: EditBookingData) => {
-    const numberOfNights = differenceInDays(data.checkOut, data.checkIn);
-    const perNight = booking.numberOfNights > 0 ? (booking.totalPrice ?? 0) / booking.numberOfNights : 0;
-    const totalPrice = Math.round(perNight * numberOfNights);
+    if (maxGuests && data.numberOfGuests > maxGuests) {
+      form.setError('numberOfGuests', { message: `${booking.categoryName} fits at most ${maxGuests} guest${maxGuests !== 1 ? 's' : ''}.` });
+      return;
+    }
+    // Nights and price are worked out by the server from the dates — never sent from here.
+    const newIn = format(data.checkIn, 'yyyy-MM-dd');
+    const newOut = format(data.checkOut, 'yyyy-MM-dd');
+    const changes: Record<string, unknown> = {
+      numberOfGuests: data.numberOfGuests,
+      specialRequests: data.specialRequests ?? '',
+    };
+    if (newIn !== booking.checkIn) changes.checkIn = newIn;
+    if (newOut !== booking.checkOut) changes.checkOut = newOut;
     try {
-      await admin.update('bookings', booking.id, {
-        checkIn: format(data.checkIn, 'yyyy-MM-dd'),
-        checkOut: format(data.checkOut, 'yyyy-MM-dd'),
-        numberOfNights,
-        totalPrice,
-        numberOfGuests: data.numberOfGuests,
-        specialRequests: data.specialRequests ?? '',
-      });
+      await admin.update('bookings', booking.id, changes);
       toast({ title: 'Booking Updated', description: `Booking for ${booking.guestName} updated.` });
       onOpenChange(false);
     } catch (err) {
@@ -302,8 +318,8 @@ function EditBookingDialog({
 
             <FormField control={form.control} name="numberOfGuests" render={({ field }) => (
               <FormItem>
-                <FormLabel>Number of Guests</FormLabel>
-                <FormControl><Input type="number" min={1} max={20} {...field} /></FormControl>
+                <FormLabel>Number of Guests{maxGuests ? ` (max ${maxGuests})` : ''}</FormLabel>
+                <FormControl><Input type="number" min={1} max={maxGuests} step={1} {...field} /></FormControl>
                 <FormMessage />
               </FormItem>
             )} />
@@ -315,6 +331,10 @@ function EditBookingDialog({
                 <FormMessage />
               </FormItem>
             )} />
+
+            <p className="text-xs text-muted-foreground">
+              Nights and price are recalculated automatically when the dates change.
+            </p>
 
             <DialogFooter>
               <DialogClose asChild><Button type="button" variant="secondary">Cancel</Button></DialogClose>
@@ -350,7 +370,7 @@ function ExtendStayDialog({
 
   const minDate = booking ? booking.checkOut : '';
   const extraNights = booking && newCheckOut > booking.checkOut
-    ? differenceInDays(parseISO(newCheckOut), parseISO(booking.checkOut))
+    ? differenceInCalendarDays(parseISO(newCheckOut), parseISO(booking.checkOut))
     : 0;
 
   const handleSubmit = async () => {
@@ -386,8 +406,9 @@ function ExtendStayDialog({
             <p className="text-muted-foreground">Current check-out: {format(parseISO(booking.checkOut), 'dd MMM yyyy')}</p>
           </div>
           <div className="space-y-1.5">
-            <label className="text-sm font-medium">New Check-out Date</label>
+            <label htmlFor="extend-checkout" className="text-sm font-medium">New Check-out Date</label>
             <input
+              id="extend-checkout"
               type="date"
               value={newCheckOut}
               min={booking.checkOut}
@@ -418,6 +439,7 @@ const createdMs = (b: Booking) => (b.createdAt ? new Date(b.createdAt).getTime()
 
 export default function BookingsPage() {
   const { toast } = useToast();
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabValue>('all');
   const [search, setSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -432,14 +454,24 @@ export default function BookingsPage() {
   const [checkInBooking, setCheckInBooking] = useState<BookingWithId | null>(null);
   const [checkOutDone, setCheckOutDone] = useState<BookingWithId | null>(null);
   const [extendBooking, setExtendBooking] = useState<BookingWithId | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: 'cancel' | 'noshow' | 'checkout'; booking: BookingWithId } | null>(null);
 
-  const { data: bookings, isLoading: bookingsLoading } = useAdminCollection<Booking>('bookings', { sort: 'createdAt', dir: 'desc' });
+  const { data: bookings, isLoading: bookingsLoading, error: bookingsError, refresh: refreshBookings } = useAdminCollection<Booking>('bookings', { sort: 'createdAt', dir: 'desc' });
   const { data: rooms } = useAdminCollection<Room>('rooms');
+  const { data: bills } = useAdminCollection<Bill>('bills', { refreshMs: 60_000 });
 
   const availableRooms = useMemo(
-    () => (rooms?.filter(r => r.status === 'available') as RoomWithId[]) ?? [],
+    () => (rooms?.filter(r => r.status === 'available' && r.isActive) as RoomWithId[]) ?? [],
     [rooms]
   );
+
+  const billByBooking = useMemo(() => {
+    const m = new Map<string, Bill>();
+    (bills ?? []).forEach(b => { if (b.paymentStatus !== 'void') m.set(b.bookingId, b); });
+    return m;
+  }, [bills]);
+
+  const today = hotelToday();
 
   const counts = useMemo(() => ({
     all: bookings?.length ?? 0,
@@ -494,7 +526,10 @@ export default function BookingsPage() {
     return result;
   }, [bookings, activeTab, search, dateFrom, dateTo, sourceFilter, typeFilter, categoryFilter, sortBy]);
 
-  const { page, setPage, pageSize, setPageSize, paginatedItems: pageBookings, totalItems, totalPages, showPagination } = usePagination(filteredBookings);
+  const { page, setPage, pageSize, setPageSize, paginatedItems: pageBookings, totalItems, totalPages, showPagination } = usePagination(
+    filteredBookings, 25,
+    `${activeTab}|${search}|${dateFrom}|${dateTo}|${sourceFilter}|${typeFilter}|${categoryFilter}|${sortBy}`
+  );
 
   const handleCheckIn = (booking: BookingWithId) => {
     setCheckInBooking(booking);
@@ -528,7 +563,7 @@ export default function BookingsPage() {
 
       if (hasDraftBill) {
         // Draft bill exists - redirect to bills page to finalize
-        window.location.href = `/admin/bills?bookingId=${booking.id}`;
+        router.push(`/admin/bills?bookingId=${booking.id}`);
       } else {
         // No draft bill - show dialog to generate one
         setCheckOutDone(booking);
@@ -570,6 +605,17 @@ export default function BookingsPage() {
         <h1 className="text-3xl font-bold">Bookings</h1>
         <NewBookingDialog />
       </div>
+
+      {bookingsError && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>Could not load bookings</AlertTitle>
+          <AlertDescription className="flex items-center justify-between gap-4">
+            <span>{bookingsError.message || 'Something went wrong.'}</span>
+            <Button variant="outline" size="sm" onClick={() => void refreshBookings()}>Retry</Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -628,7 +674,7 @@ export default function BookingsPage() {
               <TabsTrigger value="checked_in">Checked In ({counts.checked_in})</TabsTrigger>
               <TabsTrigger value="checked_out">Checked Out ({counts.checked_out})</TabsTrigger>
               <TabsTrigger value="cancelled">Cancelled ({counts.cancelled})</TabsTrigger>
-              {counts.no_show > 0 && (
+              {(counts.no_show > 0 || activeTab === 'no_show') && (
                 <TabsTrigger value="no_show">No-Show ({counts.no_show})</TabsTrigger>
               )}
             </TabsList>
@@ -640,6 +686,7 @@ export default function BookingsPage() {
             <div className="flex flex-wrap gap-2 items-center">
               <Input
                 placeholder="Search name, phone, email, room..."
+                aria-label="Search bookings"
                 value={search}
                 onChange={e => { setSearch(e.target.value); setPage(1); }}
                 className="h-8 w-64"
@@ -647,7 +694,7 @@ export default function BookingsPage() {
               <div className="flex items-center gap-1.5 ml-auto">
                 <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
                 <Select value={sortBy} onValueChange={v => { setSortBy(v as typeof sortBy); setPage(1); }}>
-                  <SelectTrigger className="h-8 w-48 text-sm">
+                  <SelectTrigger className="h-8 w-48 text-sm" aria-label="Sort bookings">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -668,7 +715,7 @@ export default function BookingsPage() {
               <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
 
               <Select value={sourceFilter} onValueChange={v => { setSourceFilter(v as typeof sourceFilter); setPage(1); }}>
-                <SelectTrigger className="h-8 w-32 text-sm">
+                <SelectTrigger className="h-8 w-32 text-sm" aria-label="Filter by source">
                   <SelectValue placeholder="Source" />
                 </SelectTrigger>
                 <SelectContent>
@@ -679,7 +726,7 @@ export default function BookingsPage() {
               </Select>
 
               <Select value={typeFilter} onValueChange={v => { setTypeFilter(v as typeof typeFilter); setPage(1); }}>
-                <SelectTrigger className="h-8 w-36 text-sm">
+                <SelectTrigger className="h-8 w-36 text-sm" aria-label="Filter by booking type">
                   <SelectValue placeholder="Booking type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -691,7 +738,7 @@ export default function BookingsPage() {
 
               {uniqueCategories.length > 0 && (
                 <Select value={categoryFilter} onValueChange={v => { setCategoryFilter(v); setPage(1); }}>
-                  <SelectTrigger className="h-8 w-40 text-sm">
+                  <SelectTrigger className="h-8 w-40 text-sm" aria-label="Filter by room category">
                     <SelectValue placeholder="Room category" />
                   </SelectTrigger>
                   <SelectContent>
@@ -710,6 +757,7 @@ export default function BookingsPage() {
                 <span className="text-xs text-muted-foreground whitespace-nowrap">Check-in</span>
                 <input
                   type="date"
+                  aria-label="Check-in from date"
                   value={dateFrom}
                   onChange={e => { setDateFrom(e.target.value); setPage(1); }}
                   className="bg-transparent text-sm outline-none w-[116px] text-foreground"
@@ -717,6 +765,7 @@ export default function BookingsPage() {
                 <span className="text-muted-foreground text-xs">–</span>
                 <input
                   type="date"
+                  aria-label="Check-in to date"
                   value={dateTo}
                   onChange={e => { setDateTo(e.target.value); setPage(1); }}
                   className="bg-transparent text-sm outline-none w-[116px] text-foreground"
@@ -765,7 +814,7 @@ export default function BookingsPage() {
                 </TableRow>
               ))}
 
-              {!bookingsLoading && filteredBookings.length === 0 && (
+              {!bookingsLoading && !bookingsError && filteredBookings.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={9} className="h-32 text-center text-muted-foreground">
                     <BedDouble className="h-10 w-10 mx-auto mb-2 opacity-30" />
@@ -793,12 +842,15 @@ export default function BookingsPage() {
                     </TableCell>
                     <TableCell className="text-sm">
                       {format(parseISO(booking.checkOut), 'dd MMM yyyy')}
+                      {booking.status === 'checked_in' && booking.checkOut < today && (
+                        <Badge variant="destructive" className="ml-2">Overdue</Badge>
+                      )}
                     </TableCell>
                     <TableCell className="text-center text-sm">{booking.numberOfNights}</TableCell>
                     <TableCell className="text-right text-sm hidden sm:table-cell">
                       {booking.totalPrice ? `₹${booking.totalPrice.toLocaleString('en-IN')}` : '—'}
                     </TableCell>
-                    <TableCell><SourceBadge source={booking.source} /></TableCell>
+                    <TableCell><SourceBadge source={booking.source} bookingType={booking.bookingType} /></TableCell>
                     <TableCell><StatusBadge status={booking.status} /></TableCell>
                     <TableCell className="text-right">
                       <div className="flex gap-1 justify-end">
@@ -808,6 +860,7 @@ export default function BookingsPage() {
                           variant="ghost"
                           onClick={() => setViewBooking(booking)}
                           title="View details"
+                          aria-label={`View details for ${booking.guestName}`}
                         >
                           <Eye className="h-4 w-4" />
                         </Button>
@@ -819,6 +872,7 @@ export default function BookingsPage() {
                               variant="ghost"
                               onClick={() => setEditBooking(booking)}
                               title="Edit booking"
+                              aria-label={`Edit booking for ${booking.guestName}`}
                             >
                               <Pencil className="h-4 w-4" />
                             </Button>
@@ -829,13 +883,14 @@ export default function BookingsPage() {
                             >
                               <LogIn className="h-3.5 w-3.5 mr-1" /> Check In
                             </Button>
-                            {booking.checkIn < format(new Date(), 'yyyy-MM-dd') && (
+                            {booking.checkIn < today && (
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => handleNoShow(booking)}
+                                onClick={() => setConfirm({ kind: 'noshow', booking })}
                                 disabled={isRowLoading}
                                 title="Mark as No-Show"
+                                aria-label={`Mark ${booking.guestName} as no-show`}
                                 className="text-orange-600 hover:text-orange-700 hover:bg-orange-50"
                               >
                                 <AlertTriangle className="h-4 w-4" />
@@ -844,8 +899,10 @@ export default function BookingsPage() {
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => handleCancel(booking)}
+                              onClick={() => setConfirm({ kind: 'cancel', booking })}
                               disabled={isRowLoading}
+                              title="Cancel booking"
+                              aria-label={`Cancel booking for ${booking.guestName}`}
                               className="text-destructive hover:text-destructive hover:bg-destructive/10"
                             >
                               <XCircle className="h-4 w-4" />
@@ -860,13 +917,14 @@ export default function BookingsPage() {
                               onClick={() => setExtendBooking(booking)}
                               disabled={isRowLoading}
                               title="Extend Stay"
+                              aria-label={`Extend stay for ${booking.guestName}`}
                             >
                               <Calendar className="h-4 w-4" />
                             </Button>
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => handleCheckOut(booking)}
+                              onClick={() => setConfirm({ kind: 'checkout', booking })}
                               disabled={isRowLoading}
                             >
                               <LogOut className="h-3.5 w-3.5 mr-1" /> Check Out
@@ -893,6 +951,45 @@ export default function BookingsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Confirmation for destructive actions */}
+      <ConfirmActionDialog
+        open={!!confirm}
+        onOpenChange={open => !open && setConfirm(null)}
+        title={
+          confirm?.kind === 'cancel' ? 'Cancel this booking?'
+            : confirm?.kind === 'noshow' ? 'Mark as no-show?'
+            : 'Check out this guest?'
+        }
+        description={confirm && (
+          <>
+            <p>
+              <strong className="text-foreground">{confirm.booking.guestName}</strong>
+              {confirm.booking.roomNumber ? ` · Room ${confirm.booking.roomNumber}` : ''}
+              {' · '}{format(parseISO(confirm.booking.checkIn), 'dd MMM')} – {format(parseISO(confirm.booking.checkOut), 'dd MMM yyyy')}
+            </p>
+            {confirm.kind === 'cancel' && <p>The booking will be cancelled and cannot be reopened.</p>}
+            {confirm.kind === 'noshow' && <p>The guest did not arrive. This cannot be undone.</p>}
+            {confirm.kind === 'checkout' && (() => {
+              const bill = billByBooking.get(confirm.booking.id!);
+              if (bill && !bill.isFinal) return <p>A draft bill exists (advance ₹{(bill.advancePaid ?? 0).toLocaleString('en-IN')}). You will be taken to finalise it. The room is released now.</p>;
+              if (bill) return <p>The bill is already finalised. The room is released now.</p>;
+              return <p>There is no bill for this stay yet. The room is released now; you can generate the bill right after.</p>;
+            })()}
+          </>
+        )}
+        confirmLabel={confirm?.kind === 'cancel' ? 'Cancel booking' : confirm?.kind === 'noshow' ? 'Mark no-show' : 'Check out'}
+        cancelLabel="Go back"
+        destructive={confirm?.kind !== 'checkout'}
+        onConfirm={() => {
+          if (!confirm) return;
+          const { kind, booking } = confirm;
+          setConfirm(null);
+          if (kind === 'cancel') void handleCancel(booking);
+          else if (kind === 'noshow') void handleNoShow(booking);
+          else void handleCheckOut(booking);
+        }}
+      />
 
       {/* View Booking Dialog */}
       <ViewBookingDialog

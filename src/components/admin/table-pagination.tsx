@@ -35,7 +35,7 @@ export function TablePagination({
           value={String(pageSize)}
           onValueChange={v => onPageSizeChange(Number(v) as PageSize)}
         >
-          <SelectTrigger className="h-8 w-20">
+          <SelectTrigger className="h-8 w-20" aria-label="Rows per page">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -55,6 +55,7 @@ export function TablePagination({
             size="icon"
             variant="outline"
             className="h-8 w-8"
+            aria-label="Previous page"
             onClick={() => onPageChange(page - 1)}
             disabled={page <= 1}
           >
@@ -64,6 +65,7 @@ export function TablePagination({
             size="icon"
             variant="outline"
             className="h-8 w-8"
+            aria-label="Next page"
             onClick={() => onPageChange(page + 1)}
             disabled={page >= totalPages}
           >

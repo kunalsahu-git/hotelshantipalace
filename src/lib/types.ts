@@ -48,8 +48,8 @@ export type Guest = {
   email: string;
   idType?: string;
   idNumber?: string;
-  idFrontUrl?: string;      // URL to ID front image in Firebase Storage
-  idBackUrl?: string;       // URL to ID back image in Firebase Storage
+  idFrontUrl?: string;      // URL to ID front image (Cloudinary)
+  idBackUrl?: string;       // URL to ID back image (Cloudinary)
   idUploadedAt?: FirestoreTimestamp;  // When ID was uploaded
   address?: string;
   nationality?: string;
@@ -150,7 +150,7 @@ export type HotelSetting = {
   address: string;
   phone: string;
   email: string;
-  logoURL?: string;
+  logoUrl?: string;
   taxRate: number;
   serviceChargeRate: number;
   checkInTime: string;

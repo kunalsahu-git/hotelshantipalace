@@ -19,6 +19,8 @@ import { EnquiryFormSchema, type EnquiryFormData } from '@/lib/schemas';
 import { errorMessage, postJson } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import { Send } from 'lucide-react';
+import Link from 'next/link';
+import { Honeypot } from '@/components/honeypot';
 
 export function EnquiryForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -59,15 +61,7 @@ export function EnquiryForm() {
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8 h-full flex flex-col">
         {/* Spam trap: invisible to people, tempting to bots. */}
-        <input
-          ref={honeypot}
-          type="text"
-          name="website"
-          tabIndex={-1}
-          autoComplete="off"
-          aria-hidden="true"
-          className="absolute -left-[9999px] h-0 w-0 opacity-0"
-        />
+        <Honeypot ref={honeypot} />
         <div>
           <h2 className="text-2xl font-bold">Send us a Message</h2>
           <p className="text-muted-foreground">Fill out the form and we&apos;ll be in touch.</p>
@@ -107,7 +101,7 @@ export function EnquiryForm() {
               <FormItem>
                 <FormLabel>Phone Number (Optional)</FormLabel>
                 <FormControl>
-                  <Input placeholder="Your Phone Number" {...field} />
+                  <Input type="tel" autoComplete="tel" maxLength={20} placeholder="Your Phone Number" {...field} />
                 </FormControl>
                 <FormMessage />
               </FormItem>
@@ -121,6 +115,7 @@ export function EnquiryForm() {
                 <FormLabel>Message</FormLabel>
                 <FormControl>
                   <Textarea
+                    maxLength={3000}
                     placeholder="Tell us what you'd like to know..."
                     className="resize-none"
                     rows={5}
@@ -132,6 +127,12 @@ export function EnquiryForm() {
             )}
           />
         </div>
+
+        <p className="text-xs text-muted-foreground">
+          By sending this enquiry you agree to our{' '}
+          <Link href="/terms" className="underline hover:text-primary">Terms of Service</Link> and{' '}
+          <Link href="/privacy" className="underline hover:text-primary">Privacy Policy</Link>.
+        </p>
 
         <div className="flex justify-end mt-auto">
           <Button type="submit" size="lg" disabled={isSubmitting}>

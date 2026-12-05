@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { format } from "date-fns";
+import { addDays } from "date-fns";
 import { Calendar as CalendarIcon, Users, BedDouble, Search, Hotel } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -20,9 +20,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Card } from "./ui/card";
-import { roomCategories } from "@/lib/mock-data";
+import { MAX_ROOMS_PER_BOOKING, minBookableDate, toDay } from "@/lib/format";
+import type { RoomCategory } from "@/lib/types";
+import { formatDate } from "@/lib/format";
 
-export function BookingBar() {
+const GUEST_OPTIONS = Array.from({ length: 10 }, (_, i) => i + 1);
+const ROOM_OPTIONS = Array.from({ length: MAX_ROOMS_PER_BOOKING }, (_, i) => i + 1);
+
+export function BookingBar({ categories }: { categories: RoomCategory[] }) {
   const router = useRouter();
   const [checkInDate, setCheckInDate] = useState<Date | undefined>();
   const [checkOutDate, setCheckOutDate] = useState<Date | undefined>();
@@ -30,10 +35,18 @@ export function BookingBar() {
   const [rooms, setRooms] = useState<string>("1");
   const [roomType, setRoomType] = useState<string>("any");
 
+  const minDate = minBookableDate();
+
+  const handleCheckIn = (date?: Date) => {
+    setCheckInDate(date);
+    // Check-out must stay after check-in: clear it if the new check-in has caught up with it.
+    if (date && checkOutDate && checkOutDate <= date) setCheckOutDate(undefined);
+  };
+
   const handleSearch = () => {
     const params = new URLSearchParams();
-    if (checkInDate) params.append("checkin", format(checkInDate, "yyyy-MM-dd"));
-    if (checkOutDate) params.append("checkout", format(checkOutDate, "yyyy-MM-dd"));
+    if (checkInDate) params.append("checkin", toDay(checkInDate));
+    if (checkOutDate && checkInDate && checkOutDate > checkInDate) params.append("checkout", toDay(checkOutDate));
     params.append("guests", guests);
     params.append("rooms", rooms);
     if (roomType !== "any") params.append("roomType", roomType);
@@ -57,16 +70,17 @@ export function BookingBar() {
                 )}
               >
                 <CalendarIcon className="mr-2 h-4 w-4" />
-                {checkInDate ? format(checkInDate, "PPP") : <span>Pick a date</span>}
+                {checkInDate ? formatDate(checkInDate) : <span>Pick a date</span>}
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-auto p-0">
               <Calendar
                 mode="single"
                 selected={checkInDate}
-                onSelect={setCheckInDate}
+                onSelect={handleCheckIn}
                 autoFocus
-                disabled={(date) => date < new Date(new Date().setHours(0, 0, 0, 0))}
+                defaultMonth={checkInDate ?? minDate}
+                disabled={(date) => date < minDate}
               />
             </PopoverContent>
           </Popover>
@@ -85,7 +99,7 @@ export function BookingBar() {
                 )}
               >
                 <CalendarIcon className="mr-2 h-4 w-4" />
-                {checkOutDate ? format(checkOutDate, "PPP") : <span>Pick a date</span>}
+                {checkOutDate ? formatDate(checkOutDate) : <span>Pick a date</span>}
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-auto p-0">
@@ -93,9 +107,8 @@ export function BookingBar() {
                 mode="single"
                 selected={checkOutDate}
                 onSelect={setCheckOutDate}
-                disabled={(date) =>
-                  date < (checkInDate || new Date(new Date().setHours(0, 0, 0, 0)))
-                }
+                defaultMonth={checkOutDate ?? checkInDate ?? minDate}
+                disabled={(date) => date < (checkInDate ? addDays(checkInDate, 1) : addDays(minDate, 1))}
                 autoFocus
               />
             </PopoverContent>
@@ -110,10 +123,9 @@ export function BookingBar() {
               <SelectValue placeholder="Select guests" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="1">1 Guest</SelectItem>
-              <SelectItem value="2">2 Guests</SelectItem>
-              <SelectItem value="3">3 Guests</SelectItem>
-              <SelectItem value="4">4+ Guests</SelectItem>
+              {GUEST_OPTIONS.map((g) => (
+                <SelectItem key={g} value={String(g)}>{g} Guest{g > 1 ? "s" : ""}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -126,7 +138,7 @@ export function BookingBar() {
               <SelectValue placeholder="Rooms" />
             </SelectTrigger>
             <SelectContent>
-              {[1,2,3,4,5].map(r => (
+              {ROOM_OPTIONS.map(r => (
                 <SelectItem key={r} value={String(r)}>{r} Room{r > 1 ? 's' : ''}</SelectItem>
               ))}
             </SelectContent>
@@ -142,7 +154,7 @@ export function BookingBar() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="any">Any</SelectItem>
-              {roomCategories.map(cat => (
+              {categories.map(cat => (
                  <SelectItem key={cat.id} value={cat.id}>{cat.name}</SelectItem>
               ))}
             </SelectContent>

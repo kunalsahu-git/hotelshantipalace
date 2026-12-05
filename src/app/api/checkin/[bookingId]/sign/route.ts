@@ -23,6 +23,9 @@ export const POST = handle(async (req: Request, { params }: { params: Promise<{ 
   }
 
   const guest = await ensureGuest(booking);
+  if (guest.idFrontUrl && guest.idUploadedAt) {
+    return conflict('ID documents were already submitted. Please see the front desk to change them.');
+  }
   const signed = signIdUpload(guest.id, side, guestIndex);
   if (!signed) return json({ error: 'Storage not configured' }, { status: 500 });
   return json(signed);

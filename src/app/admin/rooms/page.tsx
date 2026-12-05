@@ -5,6 +5,8 @@ import { format, parseISO } from 'date-fns';
 import { admin, useAdminCollection } from '@/lib/admin-api';
 import { errorMessage } from '@/lib/api-client';
 import { type Room, type Booking } from '@/lib/types';
+import { hotelToday } from '@/lib/hotel-time';
+import { LoadErrorAlert } from '@/components/admin/load-error-alert';
 import { useRoomCategories } from '@/hooks/use-room-categories';
 import { RoomFormSchema, type RoomFormData } from '@/lib/schemas';
 import { useForm } from 'react-hook-form';
@@ -20,11 +22,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogClose, DialogTrigger,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogClose,
 } from '@/components/ui/dialog';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import {
   Form, FormControl, FormField, FormItem, FormLabel, FormMessage,
@@ -37,20 +39,22 @@ import { useToast } from '@/hooks/use-toast';
 import { usePagination } from '@/hooks/use-pagination';
 import { TablePagination } from '@/components/admin/table-pagination';
 import { Building, Sparkles, Plus, Pencil, Trash2, User } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 // ─── Seed data ────────────────────────────────────────────────────────────────
 
+const FLOOR_NAMES = ['1st Floor', '2nd Floor', '3rd Floor', '4th Floor', '5th Floor', '6th Floor', '7th Floor', '8th Floor'];
+const SEED_ROOMS_PER_CATEGORY = 4;
+
+/** One floor per category (in category order), `SEED_ROOMS_PER_CATEGORY` rooms each, numbered 101, 102, ... 201, ... */
 const getInitialRooms = (categories: { id: string; name: string }[]) => {
   const rooms: Omit<Room, 'id'>[] = [];
-  const floors = ['1st Floor', '2nd Floor', '3rd Floor', '4th Floor'];
-
-  const add = (catId: string, prefix: string, floor: string, count: number) => {
-    const cat = categories.find(c => c.id === catId);
-    if (!cat) return;
-    for (let i = 1; i <= count; i++) {
+  categories.forEach((cat, idx) => {
+    const floorNo = idx + 1;
+    for (let i = 1; i <= SEED_ROOMS_PER_CATEGORY; i++) {
       rooms.push({
-        roomNumber: `${prefix}0${i}`,
-        floor,
+        roomNumber: `${floorNo}${String(i).padStart(2, '0')}`,
+        floor: FLOOR_NAMES[idx] ?? `Floor ${floorNo}`,
         categoryId: cat.id,
         categoryName: cat.name,
         status: 'available',
@@ -58,12 +62,7 @@ const getInitialRooms = (categories: { id: string; name: string }[]) => {
         isActive: true,
       });
     }
-  };
-
-  add('standard', '1', floors[0], 5);
-  add('deluxe', '2', floors[1], 5);
-  add('suite', '3', floors[2], 3);
-  add('executive', '4', floors[3], 2);
+  });
   return rooms;
 };
 
@@ -76,6 +75,9 @@ const roomStatusVariant: Record<Room['status'], 'secondary' | 'destructive' | 'd
   maintenance: 'outline',
   dirty: 'outline',
 };
+
+/** Statuses staff may set by hand — 'occupied' only ever comes from checking a guest in. */
+const MANUAL_STATUSES = ['available', 'reserved', 'maintenance', 'dirty'] as const;
 
 const hkStatusVariant: Record<Room['housekeepingStatus'], 'secondary' | 'destructive' | 'default'> = {
   clean: 'secondary',
@@ -122,8 +124,11 @@ function RoomFormDialog({
 
     try {
       if (existing) {
+        const { status, ...rest } = data;
         await admin.update('rooms', existing.id, {
-          ...data,
+          ...rest,
+          // The server owns status changes of occupied rooms; only send it when it was actually changed.
+          ...(status !== existing.status ? { status } : {}),
           categoryName: cat.name,
         });
         toast({ title: 'Room Updated', description: `Room ${data.roomNumber} updated.` });
@@ -186,14 +191,17 @@ function RoomFormDialog({
               <FormField control={form.control} name="status" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Status</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
+                  <Select onValueChange={field.onChange} value={field.value} disabled={existing?.status === 'occupied'}>
                     <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
                     <SelectContent>
-                      {(['available', 'occupied', 'reserved', 'maintenance', 'dirty'] as const).map(s => (
+                      {(existing?.status === 'occupied' ? (['occupied'] as const) : MANUAL_STATUSES).map(s => (
                         <SelectItem key={s} value={s} className="capitalize">{s.replace('_', ' ')}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
+                  {existing?.status === 'occupied' && (
+                    <p className="text-xs text-muted-foreground">Occupied rooms change status when the guest checks out.</p>
+                  )}
                   <FormMessage />
                 </FormItem>
               )} />
@@ -240,6 +248,7 @@ export default function AdminRoomsPage() {
   const { toast } = useToast();
   const { categories } = useRoomCategories();
   const [isSeeding, setIsSeeding] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<(Room & { id: string }) | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [editRoom, setEditRoom] = useState<(Room & { id: string }) | null>(null);
   const [search, setSearch] = useState('');
@@ -247,8 +256,17 @@ export default function AdminRoomsPage() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [floorFilter, setFloorFilter] = useState('all');
 
-  const { data: rooms, isLoading } = useAdminCollection<Room>('rooms');
+  const { data: rooms, isLoading, error, refresh } = useAdminCollection<Room>('rooms');
   const { data: checkedInBookings } = useAdminCollection<Booking>('bookings', { where: { status: 'checked_in' } });
+  const { data: reservedBookings } = useAdminCollection<Booking>('bookings', { where: { status: 'reserved' } });
+  const today = hotelToday();
+
+  // Rooms with a reserved booking that has not ended yet (deleting them is risky)
+  const roomsWithUpcoming = useMemo(() => {
+    const ids = new Set<string>();
+    (reservedBookings ?? []).forEach(b => { if (b.roomId && b.checkOut >= today) ids.add(b.roomId); });
+    return ids;
+  }, [reservedBookings, today]);
 
   // Map roomId → booking for quick lookup
   const occupiedMap = useMemo(() => {
@@ -274,14 +292,32 @@ export default function AdminRoomsPage() {
   const { page, setPage, pageSize, setPageSize, paginatedItems: pageRooms, totalItems, totalPages, showPagination } = usePagination(filteredRooms);
 
   const handleSeedData = async () => {
-    if (categories.length === 0) return;
+    if (categories.length === 0) {
+      toast({ variant: 'destructive', title: 'No categories', description: 'Create at least one room category first.' });
+      return;
+    }
     setIsSeeding(true);
     try {
-      const initialRooms = getInitialRooms(categories);
-      await admin.createMany('rooms', initialRooms);
-      toast({ title: 'Rooms Seeded', description: `${initialRooms.length} rooms created.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not seed rooms.' });
+      // Never send room numbers that already exist (the server rejects the whole batch on a duplicate).
+      const existingNumbers = new Set((rooms ?? []).map(r => r.roomNumber.toLowerCase()));
+      const candidates = getInitialRooms(categories);
+      const toCreate = candidates.filter(r => !existingNumbers.has(r.roomNumber.toLowerCase()));
+      const skipped = candidates.filter(r => existingNumbers.has(r.roomNumber.toLowerCase())).map(r => r.roomNumber);
+
+      if (toCreate.length === 0) {
+        toast({
+          title: 'Nothing to create',
+          description: `All ${candidates.length} suggested room numbers already exist (${skipped.join(', ')}).`,
+        });
+        return;
+      }
+      await admin.createMany('rooms', toCreate);
+      toast({
+        title: 'Rooms Seeded',
+        description: `${toCreate.length} rooms created${skipped.length ? `; skipped existing room numbers: ${skipped.join(', ')}` : ''}.`,
+      });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Could not seed rooms', description: errorMessage(err, 'Could not seed rooms.') });
     } finally {
       setIsSeeding(false);
     }
@@ -291,23 +327,25 @@ export default function AdminRoomsPage() {
     try {
       await admin.remove('rooms', room.id);
       toast({ title: 'Room Deleted', description: `Room ${room.roomNumber} removed.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not delete room.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: `Cannot delete room ${room.roomNumber}`, description: errorMessage(err, 'Could not delete room.') });
     }
   };
 
   const handleQuickStatus = async (room: Room & { id: string }, status: Room['status']) => {
+    if (status === room.status) return;
     try {
       await admin.update('rooms', room.id, { status });
       toast({ title: 'Status Updated', description: `Room ${room.roomNumber} → ${status}.` });
-    } catch {
-      toast({ variant: 'destructive', title: 'Error', description: 'Could not update status.' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'Could not update status', description: errorMessage(err, 'Could not update status.') });
     }
   };
 
   const hasRooms = rooms && rooms.length > 0;
 
   return (
+    <TooltipProvider>
     <div className="p-6 space-y-6">
       <div className="flex justify-between items-center">
         <h1 className="text-3xl font-bold">Rooms</h1>
@@ -315,6 +353,8 @@ export default function AdminRoomsPage() {
           <Plus className="mr-2 h-4 w-4" /> Add Room
         </Button>
       </div>
+
+      {error && <LoadErrorAlert error={error} onRetry={() => refresh()} what="rooms" />}
 
       <Card>
         <CardHeader>
@@ -388,9 +428,9 @@ export default function AdminRoomsPage() {
                 </TableRow>
               ))}
 
-              {!isLoading && !hasRooms && (
+              {!isLoading && !hasRooms && !error && (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-48 text-center">
+                  <TableCell colSpan={8} className="h-48 text-center">
                     <div className="flex flex-col items-center gap-4">
                       <Building className="w-14 h-14 text-muted-foreground opacity-40" />
                       <h3 className="text-lg font-semibold">No Rooms Yet</h3>
@@ -406,7 +446,7 @@ export default function AdminRoomsPage() {
 
               {!isLoading && filteredRooms.length === 0 && hasRooms && (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-24 text-center text-muted-foreground">
+                  <TableCell colSpan={8} className="h-24 text-center text-muted-foreground">
                     No rooms match the current filters.
                   </TableCell>
                 </TableRow>
@@ -420,21 +460,33 @@ export default function AdminRoomsPage() {
                     <TableCell className="text-sm">{r.floor}</TableCell>
                     <TableCell>
                       {/* Inline quick-status dropdown */}
-                      <Select
-                        value={r.status}
-                        onValueChange={v => handleQuickStatus(r, v as Room['status'])}
-                      >
-                        <SelectTrigger className="w-32 h-7 text-xs border-0 p-0 shadow-none focus:ring-0">
-                          <Badge variant={roomStatusVariant[r.status]} className="capitalize cursor-pointer">
-                            {r.status.replace('_', ' ')}
-                          </Badge>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {(['available', 'occupied', 'reserved', 'maintenance', 'dirty'] as const).map(s => (
-                            <SelectItem key={s} value={s} className="capitalize text-sm">{s.replace('_', ' ')}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      {r.status === 'occupied' ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="inline-flex flex-col" tabIndex={0}>
+                              <Badge variant={roomStatusVariant[r.status]} className="capitalize w-fit">occupied</Badge>
+                              <span className="text-[10px] text-muted-foreground mt-0.5">Check out the guest first</span>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>Status cannot be changed while a guest is staying. Check out the guest first.</TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        <Select
+                          value={r.status}
+                          onValueChange={v => handleQuickStatus(r, v as Room['status'])}
+                        >
+                          <SelectTrigger aria-label={`Change status of room ${r.roomNumber}`} className="w-32 h-7 text-xs border-0 p-0 shadow-none focus:ring-0">
+                            <Badge variant={roomStatusVariant[r.status]} className="capitalize cursor-pointer">
+                              {r.status.replace('_', ' ')}
+                            </Badge>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {MANUAL_STATUSES.map(s => (
+                              <SelectItem key={s} value={s} className="capitalize text-sm">{s.replace('_', ' ')}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge variant={hkStatusVariant[r.housekeepingStatus]} className="capitalize">
@@ -451,7 +503,7 @@ export default function AdminRoomsPage() {
                             <div>
                               <p className="text-sm font-medium leading-tight">{booking.guestName}</p>
                               <p className="text-xs text-muted-foreground">
-                                Out: {format(parseISO(booking.checkOut), 'dd MMM')}
+                                Out: {format(parseISO(booking.checkOut), 'dd MMM')}{booking.checkOut < today ? ' (overdue)' : ''}
                               </p>
                             </div>
                           </div>
@@ -463,33 +515,18 @@ export default function AdminRoomsPage() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex gap-1 justify-end">
-                        <Button size="sm" variant="ghost" onClick={() => setEditRoom(r)}>
+                        <Button size="sm" variant="ghost" aria-label={`Edit room ${r.roomNumber}`} onClick={() => setEditRoom(r)}>
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive hover:bg-destructive/10">
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Delete Room {r.roomNumber}?</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                This permanently removes the room from inventory. Active bookings for this room will not be automatically cancelled.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => handleDelete(r)}
-                                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                              >
-                                Delete
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Delete room ${r.roomNumber}`}
+                          className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                          onClick={() => setDeleteTarget(r)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -511,6 +548,38 @@ export default function AdminRoomsPage() {
         </CardContent>
       </Card>
 
+      {/* Delete confirmation */}
+      <AlertDialog open={!!deleteTarget} onOpenChange={open => !open && setDeleteTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Room {deleteTarget?.roomNumber}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes the room from inventory.
+              {deleteTarget && (deleteTarget.status === 'occupied' || occupiedMap.has(deleteTarget.id)) && (
+                <strong className="block mt-2 text-destructive">
+                  This room is currently occupied by a guest. It cannot be deleted until the guest is checked out.
+                </strong>
+              )}
+              {deleteTarget && roomsWithUpcoming.has(deleteTarget.id) && (
+                <strong className="block mt-2 text-destructive">
+                  This room has an active reservation. Rooms with active bookings cannot be deleted; cancel or reassign the booking first.
+                </strong>
+              )}
+              <span className="block mt-2">If the room is in use, the server will refuse the deletion and tell you why.</span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => deleteTarget && handleDelete(deleteTarget)}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* Add Dialog */}
       <RoomFormDialog open={addOpen} onOpenChange={setAddOpen} />
 
@@ -521,5 +590,6 @@ export default function AdminRoomsPage() {
         existing={editRoom}
       />
     </div>
+    </TooltipProvider>
   );
 }

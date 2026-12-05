@@ -1,13 +1,13 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { ApiError, getJson, postJson } from '@/lib/api-client';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { CheckCircle2, Upload, Loader2, Shield, Users, Hotel } from 'lucide-react';
+import { CheckCircle2, Upload, Loader2, Shield, Users, Hotel, XCircle, AlertTriangle } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -36,8 +36,9 @@ interface GuestForm {
 
 async function uploadIdPhoto(file: File, bookingId: string, side: 'front' | 'back', guestIndex: number): Promise<string> {
   // The server picks the guest's folder from the booking; we only ask for a signature.
-  const { signature, timestamp, apiKey, cloudName, folder, publicId } = await postJson<{
+  const { signature, timestamp, apiKey, cloudName, folder, publicId, uploadParams } = await postJson<{
     signature: string; timestamp: number; apiKey: string; cloudName: string; folder: string; publicId: string;
+    uploadParams?: Record<string, string>;
   }>(`/api/checkin/${encodeURIComponent(bookingId)}/sign`, { side, guestIndex });
 
   const formData = new FormData();
@@ -47,11 +48,18 @@ async function uploadIdPhoto(file: File, bookingId: string, side: 'front' | 'bac
   formData.append('signature', signature);
   formData.append('folder', folder);
   formData.append('public_id', publicId);
+  // Signed extras (allowed formats, no overwrite) must be sent exactly as signed.
+  Object.entries(uploadParams ?? {}).forEach(([k, v]) => formData.append(k, v));
 
-  const uploadRes = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: formData });
+  let uploadRes: Response;
+  try {
+    uploadRes = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: formData });
+  } catch {
+    throw new Error('Could not reach the photo service. Check your internet connection and try again.');
+  }
   if (!uploadRes.ok) {
     const err = await uploadRes.json().catch(() => ({}));
-    throw new Error(err.error?.message || 'Upload failed');
+    throw new Error(`Photo upload failed${err.error?.message ? `: ${err.error.message}` : ''}. Please try a smaller or clearer photo.`);
   }
   return (await uploadRes.json()).secure_url as string;
 }
@@ -97,7 +105,9 @@ function PhotoPicker({ label, sublabel, preview, onChange, onClear, required }: 
         <div className="relative rounded-xl overflow-hidden border border-gray-200 shadow-sm">
           <img src={preview} alt={label} className="w-full h-32 object-cover" />
           <button
+            type="button"
             onClick={onClear}
+            aria-label={`Change ${label} photo`}
             className="absolute top-2 right-2 bg-white/90 backdrop-blur-sm text-xs font-medium px-2.5 py-1 rounded-full shadow border border-gray-200 hover:bg-white transition-colors"
           >
             Change
@@ -174,6 +184,7 @@ function GuestSection({ index, total, form, isPrimary, onChange }: {
               type="number"
               min={1}
               max={120}
+              aria-label={isPrimary ? 'Age' : `Age of guest ${index + 1}`}
               value={form.age}
               onChange={e => onChange({ age: e.target.value })}
               placeholder="Age"
@@ -189,12 +200,13 @@ function GuestSection({ index, total, form, isPrimary, onChange }: {
               ID Type {isPrimary && <span className="text-red-500">*</span>}
             </Label>
             <select
+              aria-label={isPrimary ? 'ID type' : `ID type for guest ${index + 1}`}
               value={form.idType}
               onChange={e => onChange({ idType: e.target.value })}
               className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="">Select type</option>
-              <option value="aadhar">Aadhar Card</option>
+              <option value="aadhaar">Aadhaar Card</option>
               <option value="passport">Passport</option>
               <option value="driving_license">Driving License</option>
               <option value="voter_id">Voter ID</option>
@@ -246,24 +258,35 @@ const EMPTY_GUEST = (): GuestForm => ({
 
 export default function CheckinUploadPage() {
   const params = useParams();
-  const router = useRouter();
   const bookingId = params.bookingId as string;
   const { toast } = useToast();
 
   const [booking, setBooking] = useState<BookingData | null>(null);
   const [loading, setLoading] = useState(true);
   const [alreadySubmitted, setAlreadySubmitted] = useState(false);
+  // Set when the booking can't accept ID documents (cancelled, checked out, not found, load error).
+  const [blocked, setBlocked] = useState<{ title: string; message: string; retry?: boolean } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState('');
   const [guests, setGuests] = useState<GuestForm[]>([EMPTY_GUEST()]);
 
-  useEffect(() => {
-    const fetchBooking = async () => {
+  const fetchBooking = useCallback(async () => {
+      setLoading(true);
+      setBlocked(null);
       try {
         const data = await getJson<{ booking: BookingData; alreadySubmitted: boolean }>(
           `/api/checkin/${encodeURIComponent(bookingId)}`
         );
         const numGuests = Math.max(1, data.booking.numberOfGuests || 1);
+
+        if (['cancelled', 'no_show'].includes(data.booking.status)) {
+          setBlocked({ title: 'Booking not active', message: 'This booking has been cancelled, so ID documents cannot be submitted. Please contact the hotel if you think this is a mistake.' });
+          return;
+        }
+        if (data.booking.status === 'checked_out') {
+          setBlocked({ title: 'Stay completed', message: 'This booking has already been checked out, so ID documents are no longer needed. Thank you for staying with us!' });
+          return;
+        }
 
         setBooking(data.booking);
         setGuests([
@@ -273,19 +296,17 @@ export default function CheckinUploadPage() {
         if (data.alreadySubmitted) setAlreadySubmitted(true);
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
-          toast({ variant: 'destructive', title: 'Error', description: 'Booking not found.' });
-          router.push('/');
+          setBlocked({ title: 'Booking not found', message: 'We could not find this booking. Please check the QR code or ask the front desk for help.' });
           return;
         }
         console.error('Error fetching booking:', err);
-        toast({ variant: 'destructive', title: 'Error', description: 'Could not load check-in. Please try again.' });
+        setBlocked({ title: 'Could not load check-in', message: 'Please check your internet connection and try again.', retry: true });
       } finally {
         setLoading(false);
       }
-    };
+  }, [bookingId]);
 
-    fetchBooking();
-  }, [bookingId, router, toast]);
+  useEffect(() => { void fetchBooking(); }, [fetchBooking]);
 
   const updateGuest = useCallback((index: number, patch: Partial<GuestForm>) => {
     setGuests(prev => prev.map((g, i) => i === index ? { ...g, ...patch } : g));
@@ -352,7 +373,7 @@ export default function CheckinUploadPage() {
       toast({
         variant: 'destructive',
         title: 'Upload failed',
-        description: err instanceof ApiError ? err.message : 'Please try again.',
+        description: err instanceof Error && err.message ? err.message : 'Please try again.',
       });
     } finally {
       setSubmitting(false);
@@ -370,6 +391,31 @@ export default function CheckinUploadPage() {
             <Loader2 className="h-7 w-7 animate-spin text-amber-600" />
           </div>
           <p className="text-sm text-gray-500 font-medium">Preparing your check-in...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (blocked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100 p-4">
+        <div className="w-full max-w-sm text-center space-y-5">
+          <div className="h-20 w-20 rounded-full bg-amber-100 flex items-center justify-center mx-auto shadow-sm">
+            {blocked.retry
+              ? <AlertTriangle className="h-10 w-10 text-amber-600" />
+              : <XCircle className="h-10 w-10 text-amber-600" />}
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-2xl font-bold text-gray-900">{blocked.title}</h2>
+            <p className="text-gray-500 text-sm">{blocked.message}</p>
+          </div>
+          {blocked.retry ? (
+            <Button className="w-full bg-amber-500 hover:bg-amber-600 text-white" onClick={() => void fetchBooking()}>Try again</Button>
+          ) : (
+            <Button asChild className="w-full bg-amber-500 hover:bg-amber-600 text-white">
+              <Link href="/">Visit Hotel Website</Link>
+            </Button>
+          )}
         </div>
       </div>
     );

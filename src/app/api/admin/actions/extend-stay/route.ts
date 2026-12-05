@@ -8,13 +8,19 @@ import { bookingRoomCharges } from '@/server/admin/shared';
 import { computeBill } from '@/lib/billing';
 import { isoDay } from '@/server/validators';
 import { nightsBetween } from '@/server/hotel';
+import { checkAvailability, lockCategoryInventory, unavailableMessage } from '@/server/availability';
 
-const input = z.object({ bookingId: z.string().min(1), newCheckOut: isoDay });
+const input = z.object({
+  bookingId: z.string().min(1),
+  newCheckOut: isoDay,
+  /** Staff override: extend even if the extra nights are already sold. */
+  allowOverbooking: z.boolean().optional(),
+});
 
 /** Extend a stay: updates the booking and recalculates its draft bill, if any. */
 export const POST = handle(async (req: Request) => {
   await requireAdmin();
-  const { bookingId, newCheckOut } = input.parse(await readJson(req));
+  const { bookingId, newCheckOut, allowOverbooking } = input.parse(await readJson(req));
 
   await db.transaction(async (tx) => {
     const [booking] = await tx.select().from(bookings).where(eq(bookings.id, bookingId)).for('update');
@@ -23,6 +29,19 @@ export const POST = handle(async (req: Request) => {
       throw conflict('Only active bookings can be extended.');
     }
     if (newCheckOut <= booking.checkOut) throw badRequest('New check-out must be after the current check-out.');
+
+    // Only the added nights need to be free; this booking already holds its own rooms until now.
+    if (!allowOverbooking) {
+      await lockCategoryInventory(tx, booking.categoryId);
+      const availability = await checkAvailability(tx, {
+        categoryId: booking.categoryId,
+        checkIn: booking.checkOut,
+        checkOut: newCheckOut,
+        rooms: booking.numberOfRooms,
+        excludeBookingId: booking.id,
+      });
+      if (!availability.ok) throw conflict(`Can't extend: ${unavailableMessage(availability)}`);
+    }
 
     const totalNights = nightsBetween(booking.checkIn, newCheckOut);
     // Keep the quoted nightly rate (per night, across all rooms) and apply it to the longer stay.

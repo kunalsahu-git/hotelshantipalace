@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { format, differenceInDays, parseISO, isValid } from 'date-fns';
@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/select';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { cn } from '@/lib/utils';
+import { hotelToday } from '@/lib/hotel-time';
 import { admin, useAdminCollection } from '@/lib/admin-api';
 import { errorMessage } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
@@ -32,10 +33,13 @@ export function NewBookingDialog({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   prefill,
+  onCreated,
 }: {
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
   prefill?: { name?: string; email?: string; phone?: string };
+  /** Called after a booking was created successfully. */
+  onCreated?: () => void;
 } = {}) {
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -66,14 +70,18 @@ export function NewBookingDialog({
   const [instantCheckIn, setInstantCheckIn] = useState(false);
   const [instantRoomId, setInstantRoomId] = useState('');
 
-  // When opened via enquiry prefill, populate guest fields
+  // When opened via enquiry prefill, populate guest fields — once per prefill object, so a parent
+  // re-render (or polling) never overwrites what the user has typed since.
+  const appliedPrefill = useRef<typeof prefill>(undefined);
   useEffect(() => {
-    if (open && prefill) {
+    if (open && prefill && appliedPrefill.current !== prefill) {
+      appliedPrefill.current = prefill;
       if (prefill.name) form.setValue('guestName', prefill.name);
       if (prefill.email) form.setValue('guestEmail', prefill.email);
       if (prefill.phone) form.setValue('guestPhone', prefill.phone);
     }
     if (!open) {
+      appliedPrefill.current = undefined;
       setInstantCheckIn(false);
       setInstantRoomId('');
     }
@@ -85,7 +93,7 @@ export function NewBookingDialog({
   const categoryId = form.watch('categoryId');
   const bookingTypeWatched = form.watch('bookingType');
 
-  const today = format(new Date(), 'yyyy-MM-dd');
+  const today = hotelToday();
   const checkInStr = checkIn ? format(checkIn, 'yyyy-MM-dd') : '';
   const showInstantOption = bookingTypeWatched === 'walkin' && checkInStr === today;
 
@@ -136,6 +144,12 @@ export function NewBookingDialog({
     const category = categories.find(c => c.id === data.categoryId);
     if (!category) return;
 
+    const maxGuests = category.maxOccupancy * (data.numberOfRooms || 1);
+    if (maxGuests > 0 && data.numberOfGuests > maxGuests) {
+      form.setError('numberOfGuests', { message: `${category.name} fits at most ${maxGuests} guest${maxGuests !== 1 ? 's' : ''}.` });
+      return;
+    }
+
     // Block submission if no availability
     if (availability && !availability.available) {
       toast({
@@ -157,7 +171,7 @@ export function NewBookingDialog({
       await admin.createBooking({
         guestName: data.guestName,
         guestPhone: data.guestPhone,
-        guestEmail: data.guestEmail,
+        guestEmail: data.guestEmail?.trim() || undefined,
         numberOfGuests: data.numberOfGuests,
         categoryId: category.id,
         checkIn: format(data.checkIn, 'yyyy-MM-dd'),
@@ -175,6 +189,7 @@ export function NewBookingDialog({
 
       form.reset();
       setOpen(false);
+      onCreated?.();
     } catch (err) {
       toast({ variant: 'destructive', title: 'Error', description: errorMessage(err, 'Failed to create booking.') });
     }
@@ -201,7 +216,7 @@ export function NewBookingDialog({
               <FormItem>
                 <FormLabel>Booking Type</FormLabel>
                 <FormControl>
-                  <RadioGroup onValueChange={field.onChange} defaultValue={field.value} className="flex gap-6">
+                  <RadioGroup onValueChange={field.onChange} value={field.value} className="flex gap-6">
                     <div className="flex items-center space-x-2">
                       <RadioGroupItem value="walkin" id="walkin" />
                       <label htmlFor="walkin" className="text-sm font-medium cursor-pointer">Walk-in</label>
@@ -233,7 +248,7 @@ export function NewBookingDialog({
               )} />
               <FormField control={form.control} name="guestEmail" render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Email</FormLabel>
+                  <FormLabel>Email (optional)</FormLabel>
                   <FormControl><Input type="email" placeholder="guest@example.com" {...field} /></FormControl>
                   <FormMessage />
                 </FormItem>
@@ -241,7 +256,7 @@ export function NewBookingDialog({
               <FormField control={form.control} name="numberOfGuests" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Number of Guests</FormLabel>
-                  <FormControl><Input type="number" min={1} max={10} {...field} /></FormControl>
+                  <FormControl><Input type="number" min={1} max={selectedCategory?.maxOccupancy ?? 10} step={1} {...field} /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
@@ -280,6 +295,7 @@ export function NewBookingDialog({
                       <Input
                         type="date"
                         className="pl-9"
+                        min={today}
                         value={field.value ? format(field.value, 'yyyy-MM-dd') : ''}
                         onChange={e => {
                           const d = parseISO(e.target.value);
@@ -382,7 +398,8 @@ export function NewBookingDialog({
                           key={room.id}
                           type="button"
                           onClick={() => setInstantRoomId(room.id)}
-                          className={`w-full text-left rounded border px-3 py-2 text-sm transition-colors ${
+                          disabled={room.housekeepingStatus === 'dirty' || room.housekeepingStatus === 'in_progress'}
+                          className={`w-full text-left rounded border px-3 py-2 text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                             instantRoomId === room.id
                               ? 'border-primary bg-primary/10'
                               : 'border-border hover:border-primary/40'
@@ -392,6 +409,9 @@ export function NewBookingDialog({
                             <BedDouble className="h-3.5 w-3.5 text-muted-foreground" />
                             <span className="font-medium">Room {room.roomNumber}</span>
                             <span className="text-xs text-muted-foreground">{room.floor}</span>
+                            {(room.housekeepingStatus === 'dirty' || room.housekeepingStatus === 'in_progress') && (
+                              <span className="text-xs text-yellow-700">Not ready</span>
+                            )}
                           </div>
                         </button>
                       ))}

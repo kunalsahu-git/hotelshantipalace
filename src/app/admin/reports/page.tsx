@@ -6,6 +6,8 @@ import { BarChart3, TrendingUp, IndianRupee, BedDouble, Users, Calendar, Star, L
 
 import { useAdminCollection } from '@/lib/admin-api';
 import { collectedAmount } from '@/lib/billing';
+import { HOTEL_TIMEZONE, hotelToday } from '@/lib/hotel-time';
+import { LoadErrorAlert } from '@/components/admin/load-error-alert';
 import type { Bill, Booking, Room } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -14,13 +16,11 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table';
 
-const HOTEL_TZ = 'Asia/Kolkata';
-
 /** 'yyyy-MM' of an instant in the hotel's timezone, so a bill made at 1 a.m. on the 1st counts in the new month. */
 function hotelMonthKey(value: unknown): string {
   const d = new Date(value as string);
   if (Number.isNaN(d.getTime())) return '';
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: HOTEL_TZ, year: 'numeric', month: '2-digit' }).formatToParts(d);
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: HOTEL_TIMEZONE, year: 'numeric', month: '2-digit' }).formatToParts(d);
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? '';
   return `${get('year')}-${get('month')}`;
 }
@@ -71,13 +71,15 @@ function StatCard({
 }
 
 export default function ReportsPage() {
-  const { data: bills, isLoading: billsLoading } = useAdminCollection<Bill>('bills', { sort: 'generatedAt', dir: 'desc' });
-  const { data: bookings, isLoading: bookingsLoading } = useAdminCollection<Booking>('bookings');
-  const { data: rooms } = useAdminCollection<Room>('rooms');
+  const { data: bills, isLoading: billsLoading, error: billsError, refresh: refreshBills } = useAdminCollection<Bill>('bills', { sort: 'generatedAt', dir: 'desc' });
+  const { data: bookings, isLoading: bookingsLoading, error: bookingsError, refresh: refreshBookings } = useAdminCollection<Booking>('bookings');
+  const { data: rooms, isLoading: roomsLoading, error: roomsError, refresh: refreshRooms } = useAdminCollection<Room>('rooms');
 
-  const isLoading = billsLoading || bookingsLoading;
+  const isLoading = billsLoading || bookingsLoading || roomsLoading;
+  const loadError = billsError ?? bookingsError ?? roomsError;
+  const retryAll = () => Promise.all([refreshBills(), refreshBookings(), refreshRooms()]);
 
-  const thisMonthStr = hotelMonthKey(new Date());
+  const thisMonthStr = hotelToday().slice(0, 7);
   const lastMonthStr = monthBefore(thisMonthStr, 1).key;
 
   // ── Revenue metrics ──────────────────────────────────────────────────────────
@@ -100,9 +102,11 @@ export default function ReportsPage() {
 
   // ── Booking metrics ──────────────────────────────────────────────────────────
   const totalBookings = bookings?.length ?? 0;
-  const checkedIn = bookings?.filter(b => b.status === 'checked_in').length ?? 0;
-  const totalRooms = rooms?.filter(r => r.isActive).length ?? 0;
-  const occupancyRate = totalRooms > 0 ? Math.round((checkedIn / totalRooms) * 100) : 0;
+  // Same definition as the dashboard: occupied active rooms ÷ active rooms.
+  const activeRooms = rooms?.filter(r => r.isActive) ?? [];
+  const totalRooms = activeRooms.length;
+  const occupiedRooms = activeRooms.filter(r => r.status === 'occupied').length;
+  const occupancyRate = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
 
   const cancelledCount = bookings?.filter(b => b.status === 'cancelled' || b.status === 'no_show').length ?? 0;
   const cancellationRate = totalBookings > 0 ? Math.round((cancelledCount / totalBookings) * 100) : 0;
@@ -168,26 +172,28 @@ export default function ReportsPage() {
         <h1 className="text-3xl font-bold">Reports & Analytics</h1>
       </div>
 
+      {loadError && <LoadErrorAlert error={loadError} onRetry={retryAll} what="report data" />}
+
       {/* KPI Row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
-          title="Total Revenue"
+          title="Total Revenue (incl. tax)"
           value={formatCurrency(totalRevenue)}
-          sub="Money received, advances included"
+          sub="Money received incl. tax & service charge, advances included"
           icon={IndianRupee}
           loading={isLoading}
         />
         <StatCard
-          title="This Month"
+          title="This Month (incl. tax)"
           value={formatCurrency(thisMonthRevenue)}
-          sub={`vs ${formatCurrency(lastMonthRevenue)} last month`}
+          sub={`vs ${formatCurrency(lastMonthRevenue)} last month, incl. tax`}
           icon={TrendingUp}
           loading={isLoading}
         />
         <StatCard
           title="Occupancy Rate"
           value={`${occupancyRate}%`}
-          sub={`${checkedIn} of ${totalRooms} rooms occupied`}
+          sub={`${occupiedRooms} of ${totalRooms} rooms occupied right now`}
           icon={BedDouble}
           loading={isLoading}
         />
@@ -228,7 +234,7 @@ export default function ReportsPage() {
       <Card>
         <CardHeader>
           <CardTitle>Monthly Revenue</CardTitle>
-          <CardDescription>Last 6 months — money received, by month the bill was created</CardDescription>
+          <CardDescription>Last 6 months — money received incl. tax, by month the bill was created</CardDescription>
         </CardHeader>
         <CardContent>
           {isLoading ? (
@@ -346,7 +352,7 @@ export default function ReportsPage() {
         <Card>
           <CardHeader>
             <CardTitle>Revenue by Room Category</CardTitle>
-            <CardDescription>From paid & partial bills</CardDescription>
+            <CardDescription>From paid & partial bills, amounts incl. tax</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
@@ -355,7 +361,7 @@ export default function ReportsPage() {
                   <TableHead>Category</TableHead>
                   <TableHead className="text-right">Bills</TableHead>
                   <TableHead className="text-right hidden md:table-cell">Nights</TableHead>
-                  <TableHead className="text-right">Revenue</TableHead>
+                  <TableHead className="text-right">Revenue (incl. tax)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
