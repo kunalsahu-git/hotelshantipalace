@@ -4,57 +4,57 @@
 
 @layer base {
   :root {
-    --background: 45 40% 94%; /* Ivory #F6F3EA */
-    --foreground: 176 43% 21%; /* Deep Teal #1E4B48 */
+    --background: 11 100% 98%; /* Blush White #FFF6F4 */
+    --foreground: 344 68% 17%; /* Deep Burgundy #4A0E1E */
 
-    --card: 46 40% 88%; /* Warm Sand #ECE6D3 */
-    --card-foreground: 176 43% 21%;
+    --card: 5 59% 91%; /* Soft Rose #F6DEDC */
+    --card-foreground: 344 68% 17%;
 
-    --popover: 45 40% 94%;
-    --popover-foreground: 176 43% 21%;
+    --popover: 11 100% 98%;
+    --popover-foreground: 344 68% 17%;
 
-    --primary: 39 48% 47%; /* Brass #B38B3F */
-    --primary-foreground: 0 0% 100%; /* White for text on brass */
+    --primary: 344 68% 33%; /* Burgundy #8E1B3A */
+    --primary-foreground: 0 0% 100%; /* White for text on burgundy */
 
-    --secondary: 42 50% 69%; /* Light Brass #D8C08A */
-    --secondary-foreground: 176 43% 21%;
+    --secondary: 356 56% 82%; /* Blush Pink #EBB9BC */
+    --secondary-foreground: 344 68% 17%;
 
-    --muted: 46 40% 88%; /* Warm Sand */
-    --muted-foreground: 175 16% 29%; /* Muted Teal #3E5654 */
+    --muted: 5 59% 91%; /* Soft Rose */
+    --muted-foreground: 346 35% 31%; /* Muted Wine #6B3441 */
 
-    --accent: 42 50% 69%; /* Light Brass #D8C08A */
-    --accent-foreground: 176 43% 21%;
+    --accent: 356 56% 82%; /* Blush Pink #EBB9BC */
+    --accent-foreground: 344 68% 17%;
 
-    --destructive: 0 43% 44%; /* Status Red #A04040 */
-    --destructive-foreground: 45 40% 94%;
+    --destructive: 0 70% 42%; /* Alert Red, kept brighter than the burgundy brand colour */
+    --destructive-foreground: 11 100% 98%;
 
-    --border: 46 30% 81%; /* Sand border #DDD6C0 */
-    --input: 46 30% 81%;
-    --ring: 39 48% 47%; /* Brass */
+    --border: 356 46% 85%; /* Rose border #EBC9CB */
+    --input: 356 46% 85%;
+    --ring: 344 68% 33%; /* Burgundy */
 
     --radius: 0.5rem;
   }
 
   .dark {
-    --background: 176 41% 13%; /* Night Teal #14302E */
-    --foreground: 45 40% 94%; /* Ivory */
-    --card: 176 43% 21%; /* Deep Teal */
-    --card-foreground: 45 40% 94%;
-    --popover: 176 41% 13%;
-    --popover-foreground: 45 40% 94%;
-    --primary: 39 48% 47%;
-    --primary-foreground: 176 41% 13%;
-    --secondary: 42 50% 69%;
-    --secondary-foreground: 176 43% 21%;
-    --muted: 176 43% 21%;
-    --muted-foreground: 45 40% 94%;
-    --accent: 42 50% 69%;
-    --accent-foreground: 176 43% 21%;
-    --destructive: 0 43% 44%;
-    --destructive-foreground: 45 40% 94%;
-    --border: 176 43% 21%;
-    --input: 176 43% 21%;
-    --ring: 39 48% 47%;
+    --background: 345 62% 10%; /* Night Wine #2B0A12 */
+    --foreground: 11 100% 98%; /* Blush White */
+    --card: 344 68% 17%; /* Deep Burgundy */
+    --card-foreground: 11 100% 98%;
+    --popover: 345 62% 10%;
+    --popover-foreground: 11 100% 98%;
+    --primary: 346 50% 54%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 356 56% 82%;
+    --secondary-foreground: 344 68% 17%;
+    --muted: 344 68% 17%;
+    --muted-foreground: 11 100% 98%;
+    --accent: 356 56% 82%;
+    --accent-foreground: 344 68% 17%;
+    --destructive: 0 70% 42%;
+    --destructive-foreground: 11 100% 98%;
+    --border: 344 68% 17%;
+    --input: 344 68% 17%;
+    --ring: 346 50% 54%;
   }
 }
 

@@ -1,13 +1,12 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import type { Metadata } from 'next';
-import { Bed, MapPin, ConciergeBell } from 'lucide-react';
+import { BedDouble, MapPin, ConciergeBell, Flower2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BookingBar } from '@/components/booking-bar';
 import { getPublicCategories, getPublicContact, siteUrl } from '@/lib/public-site';
 import { formatClockTime, formatINR } from '@/lib/format';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
-import { LotusIcon } from '@/components/icons/lotus-icon';
 import { AnimateIn } from '@/components/animate-in';
 import { HeroVideoDialog } from '@/components/home/hero-video-dialog';
 import { HeroRoomCarousel } from '@/components/home/hero-room-carousel';
@@ -26,12 +25,12 @@ const testimonialImages = {
 
 const features = [
   {
-    icon: LotusIcon,
+    icon: Flower2,
     title: 'Peaceful Atmosphere',
     description: 'Escape the city bustle in our serene and tranquil environment.',
   },
   {
-    icon: Bed,
+    icon: BedDouble,
     title: 'Comfortable Rooms',
     description: 'Rest and recharge in our well-appointed, cozy rooms.',
   },
