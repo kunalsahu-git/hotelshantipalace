@@ -165,7 +165,7 @@ export default function DashboardPage() {
           value={websiteBookings?.length ?? 0}
           icon={Globe}
           loading={isLoading}
-          description={(websiteBookings?.length ?? 0) > 0 ? "New bookings received" : "From shantipalace.com"}
+          description={(websiteBookings?.length ?? 0) > 0 ? "New bookings received" : "From the website"}
           delay={75}
         />
         <StatCard
