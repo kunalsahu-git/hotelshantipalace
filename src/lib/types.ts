@@ -142,6 +142,20 @@ export type Enquiry = {
   message: string;
   submittedAt?: FirestoreTimestamp;
   status: 'new' | 'read' | 'responded';
+  kind?: 'general' | 'group_booking' | 'event';
+  details?: Record<string, string | number>;
+};
+
+export type Hall = {
+  id?: string;
+  name: string;
+  description: string;
+  capacity: number;
+  floatingCapacity: number;
+  features: string[];
+  photoUrl: string;
+  sortOrder: number;
+  isActive: boolean;
 };
 
 export type HotelSetting = {

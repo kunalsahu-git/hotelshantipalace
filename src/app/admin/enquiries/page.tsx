@@ -47,12 +47,20 @@ function StatusBadge({ status }: { status: Enquiry['status'] }) {
   return <Badge variant="outline">Responded</Badge>;
 }
 
+const KIND_LABEL: Record<NonNullable<Enquiry['kind']>, string> = { general: 'General', group_booking: 'Group booking', event: 'Event' };
+
+function KindBadge({ kind }: { kind?: Enquiry['kind'] }) {
+  if (!kind || kind === 'general') return null;
+  return <Badge variant={kind === 'event' ? 'default' : 'secondary'} className="mr-2 align-middle">{KIND_LABEL[kind]}</Badge>;
+}
+
 export default function EnquiriesPage() {
   const { toast } = useToast();
   const [selected, setSelected] = useState<EnquiryWithId | null>(null);
   const [convertEnquiry, setConvertEnquiry] = useState<EnquiryWithId | null>(null);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<Enquiry['status'] | 'all'>('all');
+  const [kindFilter, setKindFilter] = useState<NonNullable<Enquiry['kind']> | 'all'>('all');
   const [dateFrom, setDateFrom] = useState('');
 
   const { data: enquiries, isLoading, error, refresh } = useAdminCollection<Enquiry>('enquiries', { sort: 'submittedAt', dir: 'desc' });
@@ -102,6 +110,7 @@ export default function EnquiriesPage() {
   const filteredEnquiries = useMemo(() => {
     let result = (enquiries ?? []) as EnquiryWithId[];
     if (statusFilter !== 'all') result = result.filter(e => e.status === statusFilter);
+    if (kindFilter !== 'all') result = result.filter(e => (e.kind ?? 'general') === kindFilter);
     if (search) {
       const q = search.toLowerCase();
       result = result.filter(e =>
@@ -117,9 +126,9 @@ export default function EnquiriesPage() {
       });
     }
     return result;
-  }, [enquiries, statusFilter, search, dateFrom]);
+  }, [enquiries, statusFilter, kindFilter, search, dateFrom]);
 
-  const { page, setPage, pageSize, setPageSize, paginatedItems: pageEnquiries, totalItems, totalPages, showPagination } = usePagination(filteredEnquiries, 25, `${search}|${statusFilter}|${dateFrom}`);
+  const { page, setPage, pageSize, setPageSize, paginatedItems: pageEnquiries, totalItems, totalPages, showPagination } = usePagination(filteredEnquiries, 25, `${search}|${statusFilter}|${kindFilter}|${dateFrom}`);
 
   const newCount = enquiries?.filter(e => e.status === 'new').length ?? 0;
 
@@ -162,6 +171,15 @@ export default function EnquiriesPage() {
               onChange={e => setSearch(e.target.value)}
               className="h-8 w-56"
             />
+            <Select value={kindFilter} onValueChange={v => { setKindFilter(v as typeof kindFilter); setPage(1); }}>
+              <SelectTrigger className="h-8 w-40" aria-label="Filter by type"><SelectValue placeholder="Type" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Types</SelectItem>
+                <SelectItem value="general">General</SelectItem>
+                <SelectItem value="event">Events</SelectItem>
+                <SelectItem value="group_booking">Group bookings</SelectItem>
+              </SelectContent>
+            </Select>
             <Select value={statusFilter} onValueChange={v => { setStatusFilter(v as Enquiry['status'] | 'all'); setPage(1); }}>
               <SelectTrigger className="h-8 w-36" aria-label="Filter by status"><SelectValue placeholder="Status" /></SelectTrigger>
               <SelectContent>
@@ -182,8 +200,8 @@ export default function EnquiriesPage() {
                 className="bg-transparent text-sm outline-none w-[116px] text-foreground"
               />
             </div>
-            {(search || statusFilter !== 'all' || dateFrom) && (
-              <Button size="sm" variant="ghost" className="h-8" onClick={() => { setSearch(''); setStatusFilter('all'); setDateFrom(''); }}>
+            {(search || statusFilter !== 'all' || kindFilter !== 'all' || dateFrom) && (
+              <Button size="sm" variant="ghost" className="h-8" onClick={() => { setSearch(''); setStatusFilter('all'); setKindFilter('all'); setDateFrom(''); }}>
                 Clear filters
               </Button>
             )}
@@ -225,7 +243,7 @@ export default function EnquiriesPage() {
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-sm">{e.phone || '—'}</TableCell>
                     <TableCell>
-                      <p className="max-w-xs truncate text-sm">{e.message}</p>
+                      <p className="max-w-xs truncate text-sm"><KindBadge kind={e.kind} />{e.message.split('\n')[0]}</p>
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-sm">
                       {toDate(e.submittedAt) ? format(toDate(e.submittedAt)!, 'dd MMM yyyy') : '—'}
@@ -293,7 +311,7 @@ export default function EnquiriesPage() {
       <Dialog open={!!selected} onOpenChange={open => !open && setSelected(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Enquiry from {selected?.name}</DialogTitle>
+            <DialogTitle>{selected?.kind === 'event' ? 'Event enquiry' : selected?.kind === 'group_booking' ? 'Group booking request' : 'Enquiry'} from {selected?.name}</DialogTitle>
             <DialogDescription>
               {selected?.email}
               {selected?.phone ? ` · ${selected.phone}` : ''}

@@ -49,6 +49,7 @@ export const paymentMethod = pgEnum('payment_method', ['cash', 'card', 'upi', 'o
 export const ticketStatus = pgEnum('ticket_status', ['open', 'in_progress', 'resolved']);
 export const ticketPriority = pgEnum('ticket_priority', ['low', 'medium', 'high']);
 export const enquiryStatus = pgEnum('enquiry_status', ['new', 'read', 'responded']);
+export const enquiryKind = pgEnum('enquiry_kind', ['general', 'group_booking', 'event']);
 
 // ---------- Room categories & rooms ----------
 export const roomCategories = pgTable('room_categories', {
@@ -222,9 +223,27 @@ export const enquiries = pgTable(
     message: text('message').notNull(),
     submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),
     status: enquiryStatus('status').notNull().default('new'),
+    // What the guest is asking about, and the structured answers (event date, rooms wanted, …).
+    kind: enquiryKind('kind').notNull().default('general'),
+    details: jsonb('details').$type<Record<string, string | number>>(),
   },
   (t) => [index('enquiries_status_idx').on(t.status)]
 );
+
+// ---------- Event halls (weddings, receptions, …) ----------
+export const halls = pgTable('halls', {
+  id: id(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  /** Seated capacity (banquet style). */
+  capacity: integer('capacity').notNull().default(0),
+  /** Standing / cocktail capacity, when different. 0 = not stated. */
+  floatingCapacity: integer('floating_capacity').notNull().default(0),
+  features: text('features').array().notNull().default([]),
+  photoUrl: text('photo_url').notNull().default(''),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+});
 
 // ---------- Settings (single row, id = 'main') ----------
 export const settings = pgTable('settings', {

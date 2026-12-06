@@ -14,6 +14,7 @@ import type { RoomCategory } from '@/lib/types';
 
 const navLinks = [
   { href: '/', label: 'Home' },
+  { href: '/events', label: 'Events' },
   { href: '/about', label: 'About' },
   { href: '/contact', label: 'Contact' },
 ];
@@ -89,6 +90,7 @@ export function Header({ categories }: { categories: RoomCategory[] }) {
               </div>
             </div>
 
+            <NavLink href="/events" label="Events" active={pathname === '/events'} />
             <NavLink href="/about" label="About" active={pathname === '/about'} />
             <NavLink href="/contact" label="Contact" active={pathname === '/contact'} />
           </nav>
