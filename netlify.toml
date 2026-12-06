@@ -1,0 +1,6 @@
+# Netlify's secrets scan fails the build if the value of a secret env var shows up in the build output.
+# BETTER_AUTH_URL / NEXT_PUBLIC_SITE_URL are just the site's own public address, and it legitimately
+# appears in canonical links, sitemap.xml, robots.txt and the page metadata — so they are exempt.
+# Real secrets (DATABASE_URL, BETTER_AUTH_SECRET, CLOUDINARY_API_SECRET, ...) are still scanned.
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "BETTER_AUTH_URL,NEXT_PUBLIC_SITE_URL"
