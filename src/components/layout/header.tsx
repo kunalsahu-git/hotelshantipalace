@@ -49,7 +49,7 @@ export function Header({ categories }: { categories: RoomCategory[] }) {
           </Link>
 
           {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-8">
+          <nav className="hidden md:flex items-center gap-5 lg:gap-8">
             <NavLink href="/" label="Home" active={pathname === '/'} />
 
             {/* Rooms dropdown — pure CSS (hover + keyboard focus), no JS state */}
@@ -103,7 +103,7 @@ export function Header({ categories }: { categories: RoomCategory[] }) {
               href="https://www.instagram.com/pehnavabyneha/"
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden md:flex items-center gap-2.5 bg-gradient-to-r from-rose-50 to-pink-50 border border-rose-200 hover:border-rose-400 hover:from-rose-100 hover:to-pink-100 rounded-full pl-1.5 pr-4 py-1 transition-all duration-200 group"
+              className="hidden lg:flex items-center gap-2.5 bg-gradient-to-r from-rose-50 to-pink-50 border border-rose-200 hover:border-rose-400 hover:from-rose-100 hover:to-pink-100 rounded-full pl-1.5 pr-4 py-1 transition-all duration-200 group"
             >
               <div className="bg-white rounded-full p-1 shadow-sm">
                 <Image src="/pehnava-logo.svg" alt="Pehnava By Neha" width={28} height={28} className="object-contain" />
