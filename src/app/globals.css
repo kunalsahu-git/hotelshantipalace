@@ -4,57 +4,57 @@
 
 @layer base {
   :root {
-    --background: 36 80% 98%; /* Off White #FDFAF6 */
-    --foreground: 25 32% 18%; /* Deep Brown #3D2B1F */
+    --background: 45 40% 94%; /* Ivory #F6F3EA */
+    --foreground: 176 43% 21%; /* Deep Teal #1E4B48 */
 
-    --card: 41 69% 91%; /* Pale Gold #F5ECD9 */
-    --card-foreground: 25 32% 18%;
+    --card: 46 40% 88%; /* Warm Sand #ECE6D3 */
+    --card-foreground: 176 43% 21%;
 
-    --popover: 36 80% 98%;
-    --popover-foreground: 25 32% 18%;
+    --popover: 45 40% 94%;
+    --popover-foreground: 176 43% 21%;
 
-    --primary: 39 45% 51%; /* Primary Gold #B8924A */
-    --primary-foreground: 36 80% 98%; /* Off White for text on gold */
+    --primary: 39 48% 47%; /* Brass #B38B3F */
+    --primary-foreground: 0 0% 100%; /* White for text on brass */
 
-    --secondary: 40 48% 63%; /* Light Gold #D4AE6E */
-    --secondary-foreground: 25 32% 18%;
+    --secondary: 42 50% 69%; /* Light Brass #D8C08A */
+    --secondary-foreground: 176 43% 21%;
 
-    --muted: 41 69% 91%; /* Pale Gold */
-    --muted-foreground: 25 37% 26%; /* Mid Brown */
+    --muted: 46 40% 88%; /* Warm Sand */
+    --muted-foreground: 175 16% 29%; /* Muted Teal #3E5654 */
 
-    --accent: 40 48% 63%; /* Light Gold #D4AE6E */
-    --accent-foreground: 25 32% 18%;
+    --accent: 42 50% 69%; /* Light Brass #D8C08A */
+    --accent-foreground: 176 43% 21%;
 
     --destructive: 0 43% 44%; /* Status Red #A04040 */
-    --destructive-foreground: 36 80% 98%;
+    --destructive-foreground: 45 40% 94%;
 
-    --border: 41 50% 85%; /* Lighter Pale Gold for borders */
-    --input: 41 50% 85%;
-    --ring: 39 45% 51%; /* Primary Gold */
+    --border: 46 30% 81%; /* Sand border #DDD6C0 */
+    --input: 46 30% 81%;
+    --ring: 39 48% 47%; /* Brass */
 
     --radius: 0.5rem;
   }
 
   .dark {
-    --background: 25 32% 18%; /* Deep Brown */
-    --foreground: 36 80% 98%; /* Off White */
-    --card: 25 37% 26%; /* Mid Brown */
-    --card-foreground: 36 80% 98%;
-    --popover: 25 32% 18%;
-    --popover-foreground: 36 80% 98%;
-    --primary: 39 45% 51%;
-    --primary-foreground: 25 32% 18%;
-    --secondary: 40 48% 63%;
-    --secondary-foreground: 25 32% 18%;
-    --muted: 25 37% 26%;
-    --muted-foreground: 36 80% 98%;
-    --accent: 40 48% 63%;
-    --accent-foreground: 25 32% 18%;
+    --background: 176 41% 13%; /* Night Teal #14302E */
+    --foreground: 45 40% 94%; /* Ivory */
+    --card: 176 43% 21%; /* Deep Teal */
+    --card-foreground: 45 40% 94%;
+    --popover: 176 41% 13%;
+    --popover-foreground: 45 40% 94%;
+    --primary: 39 48% 47%;
+    --primary-foreground: 176 41% 13%;
+    --secondary: 42 50% 69%;
+    --secondary-foreground: 176 43% 21%;
+    --muted: 176 43% 21%;
+    --muted-foreground: 45 40% 94%;
+    --accent: 42 50% 69%;
+    --accent-foreground: 176 43% 21%;
     --destructive: 0 43% 44%;
-    --destructive-foreground: 36 80% 98%;
-    --border: 25 37% 26%;
-    --input: 25 37% 26%;
-    --ring: 39 45% 51%;
+    --destructive-foreground: 45 40% 94%;
+    --border: 176 43% 21%;
+    --input: 176 43% 21%;
+    --ring: 39 48% 47%;
   }
 }
 

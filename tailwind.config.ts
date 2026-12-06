@@ -56,9 +56,9 @@ export default {
           foreground: 'hsl(var(--card-foreground))',
         },
         sidebar: {
-          DEFAULT: "#3D2B1F",
-          foreground: "#F5ECD9",
-          border: "#5C3D2A",
+          DEFAULT: "#1E4B48",
+          foreground: "#ECE6D3",
+          border: "#2F6360",
           accent: "hsl(var(--primary))",
           'accent-foreground': "hsl(var(--primary-foreground))",
           ring: "hsl(var(--primary))",
