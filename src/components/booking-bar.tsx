@@ -26,6 +26,7 @@ import { formatDate } from "@/lib/format";
 
 const GUEST_OPTIONS = Array.from({ length: 10 }, (_, i) => i + 1);
 const ROOM_OPTIONS = Array.from({ length: MAX_ROOMS_PER_BOOKING }, (_, i) => i + 1);
+const GROUP = "group";
 
 export function BookingBar({ categories }: { categories: RoomCategory[] }) {
   const router = useRouter();
@@ -43,8 +44,19 @@ export function BookingBar({ categories }: { categories: RoomCategory[] }) {
     if (date && checkOutDate && checkOutDate <= date) setCheckOutDate(undefined);
   };
 
+  const isGroup = rooms === GROUP;
+
   const handleSearch = () => {
     const params = new URLSearchParams();
+    if (isGroup) {
+      // More rooms than online booking allows: hand over to the group-booking request form.
+      if (checkInDate) params.append("checkin", toDay(checkInDate));
+      if (checkOutDate && checkInDate && checkOutDate > checkInDate) params.append("checkout", toDay(checkOutDate));
+      params.append("rooms", String(MAX_ROOMS_PER_BOOKING + 1));
+      if (roomType !== "any") params.append("roomType", roomType);
+      router.push(`/group-booking?${params.toString()}`);
+      return;
+    }
     if (checkInDate) params.append("checkin", toDay(checkInDate));
     if (checkOutDate && checkInDate && checkOutDate > checkInDate) params.append("checkout", toDay(checkOutDate));
     params.append("guests", guests);
@@ -141,6 +153,7 @@ export function BookingBar({ categories }: { categories: RoomCategory[] }) {
               {ROOM_OPTIONS.map(r => (
                 <SelectItem key={r} value={String(r)}>{r} Room{r > 1 ? 's' : ''}</SelectItem>
               ))}
+              <SelectItem value={GROUP}>{MAX_ROOMS_PER_BOOKING + 1}+ rooms (group)</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -161,11 +174,16 @@ export function BookingBar({ categories }: { categories: RoomCategory[] }) {
           </Select>
         </div>
 
-        <Button onClick={handleSearch} size="lg" className="w-full h-12 text-base font-bold lg:col-span-1">
+        <Button onClick={handleSearch} size="lg" className="w-full h-12 px-3 text-base font-bold lg:col-span-1">
           <Search className="mr-2 h-5 w-5" />
-          Check Availability
+          {isGroup ? "Get Group Rate" : "Check Availability"}
         </Button>
       </div>
+      {isGroup && (
+        <p className="mt-3 text-sm text-muted-foreground" role="status">
+          Booking {MAX_ROOMS_PER_BOOKING + 1} or more rooms? Send us your dates and we&apos;ll arrange them together and call you with a group rate.
+        </p>
+      )}
     </Card>
   );
 }

@@ -1,8 +1,8 @@
 import 'server-only';
 import { cache } from 'react';
-import { getActiveCategories, getHotelSettings } from '@/server/hotel';
+import { getActiveCategories, getActiveHalls, getHotelSettings } from '@/server/hotel';
 import { roomCategories as builtInCategories } from '@/lib/mock-data';
-import type { RoomCategory } from '@/lib/types';
+import type { Hall, RoomCategory } from '@/lib/types';
 
 export const HOTEL_NAME = 'Hotel Shanti Palace';
 
@@ -25,6 +25,16 @@ export const getPublicCategories = cache(async (): Promise<RoomCategory[]> => {
   } catch (err) {
     console.error('Could not load room categories, using built-in list', err);
     return builtInCategories.filter((c) => c.isActive);
+  }
+});
+
+/** Active event halls, in display order. Empty when none are set up (or the database is unreachable). */
+export const getPublicHalls = cache(async (): Promise<Hall[]> => {
+  try {
+    return await getActiveHalls();
+  } catch (err) {
+    console.error('Could not load halls', err);
+    return [];
   }
 });
 

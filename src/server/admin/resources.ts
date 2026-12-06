@@ -9,6 +9,7 @@ import {
   bills,
   maintenanceTickets,
   enquiries,
+  halls,
   settings,
 } from '@/db/schema';
 
@@ -78,6 +79,7 @@ export const RESOURCES = {
     readonly: ['roomId', 'roomNumber', 'status', 'raisedBy', 'raisedAt', 'resolvedAt', 'resolvedBy'],
   },
   // Enquiries are created by the public form only.
+  halls: { table: halls, sort: ['sortOrder', 'asc'], create: true, remove: true },
   enquiries: { table: enquiries, sort: ['submittedAt', 'desc'], create: false, remove: true },
   // Single row with id 'main'; PATCH on it upserts.
   settings: { table: settings, sort: ['id', 'asc'], create: false, remove: false },

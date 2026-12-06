@@ -26,6 +26,8 @@ export function Footer({ contact }: { contact: HotelContact }) {
             <h3 className="text-lg font-semibold text-background mb-4">Quick Links</h3>
             <ul className="space-y-3">
               <li><Link href="/" className="hover:text-background transition-colors">Home</Link></li>
+              <li><Link href="/events" className="hover:text-background transition-colors">Weddings &amp; Events</Link></li>
+              <li><Link href="/group-booking" className="hover:text-background transition-colors">Group Bookings</Link></li>
               <li><Link href="/about" className="hover:text-background transition-colors">About Us</Link></li>
               <li><Link href="/rooms" className="hover:text-background transition-colors">Rooms</Link></li>
               <li><Link href="/contact" className="hover:text-background transition-colors">Contact</Link></li>

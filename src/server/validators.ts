@@ -31,6 +31,41 @@ export const enquiryInput = z.object({
   website: z.string().max(0).optional(),
 });
 
+export const EVENT_TYPES = ['Wedding', 'Reception', 'Engagement', 'Birthday or anniversary', 'Corporate event', 'Other celebration'] as const;
+
+const contact = {
+  name: text(2, 100),
+  email: z.string().trim().toLowerCase().email().max(200),
+  phone: z.string().trim().min(10, 'Enter a phone number we can call.').max(20).regex(/^[0-9+()\-\s]+$/, 'Invalid phone number'),
+  note: z.string().trim().max(2000).optional().default(''),
+  website: z.string().max(0).optional(),
+};
+
+/** Public: enquiry for a wedding, reception or other event in one of the halls. */
+export const eventEnquiryInput = z.object({
+  kind: z.literal('event'),
+  ...contact,
+  eventType: z.enum(EVENT_TYPES),
+  eventDate: isoDay,
+  guests: z.coerce.number().int().min(10, 'Tell us roughly how many guests (at least 10).').max(3000),
+  hallId: z.string().trim().max(100).optional().default(''),
+  roomsNeeded: z.coerce.number().int().min(0).max(300).optional().default(0),
+});
+
+/** Public: request for more rooms than the online booking allows. */
+export const groupEnquiryInput = z
+  .object({
+    kind: z.literal('group_booking'),
+    ...contact,
+    checkIn: isoDay,
+    checkOut: isoDay,
+    rooms: z.coerce.number().int().min(1).max(300),
+    guests: z.coerce.number().int().min(1).max(1000),
+    roomType: z.string().trim().max(100).optional().default(''),
+    groupType: z.string().trim().max(100).optional().default(''),
+  })
+  .refine((d) => d.checkIn < d.checkOut, { message: 'Check-out must be after check-in', path: ['checkOut'] });
+
 const idType = z.enum(['aadhaar', 'passport', 'driving_license', 'voter_id', 'pan', 'other']).or(text(1, 40));
 
 export const checkinPrimaryInput = z.object({

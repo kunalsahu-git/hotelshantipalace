@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   BarChart3,
   Menu,
+  PartyPopper,
 } from 'lucide-react';
 import { useAdmin } from './admin-provider';
 import { Logo } from '../logo';
@@ -38,6 +39,7 @@ const navLinks = [
   { href: '/admin/maintenance', label: 'Maintenance', icon: Wrench },
   { href: '/admin/bills', label: 'Bills', icon: FileText },
   { href: '/admin/reports', label: 'Reports', icon: BarChart3 },
+  { href: '/admin/halls', label: 'Halls & Events', icon: PartyPopper },
   { href: '/admin/enquiries', label: 'Enquiries', icon: MessageSquare },
   { href: '/admin/settings', label: 'Settings', icon: Settings },
 ];

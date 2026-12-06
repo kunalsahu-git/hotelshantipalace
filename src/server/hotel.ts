@@ -1,9 +1,9 @@
 import 'server-only';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { db } from '@/db';
-import { roomCategories, settings } from '@/db/schema';
+import { halls, roomCategories, settings } from '@/db/schema';
 import { roomCategories as builtInCategories } from '@/lib/mock-data';
-import type { RoomCategory } from '@/lib/types';
+import type { Hall, RoomCategory } from '@/lib/types';
 
 export const HOTEL_TIMEZONE = 'Asia/Kolkata';
 
@@ -26,6 +26,11 @@ export async function getActiveCategories(): Promise<RoomCategory[]> {
   const rows = await db.select().from(roomCategories);
   if (rows.length === 0) return builtInCategories.filter((c) => c.isActive);
   return rows.filter((r) => r.isActive).map((r) => ({ ...r })) as RoomCategory[];
+}
+
+export async function getActiveHalls(): Promise<Hall[]> {
+  const rows = await db.select().from(halls).orderBy(asc(halls.sortOrder), asc(halls.name));
+  return rows.filter((h) => h.isActive).map((h) => ({ ...h })) as Hall[];
 }
 
 export async function getHotelSettings() {

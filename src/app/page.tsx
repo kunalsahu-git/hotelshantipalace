@@ -246,6 +246,21 @@ export default async function Home() {
         </div>
       </section>
       
+      {/* Weddings and events teaser */}
+      <section className="py-20 bg-foreground text-background">
+        <div className="container mx-auto px-4 text-center">
+          <p className="text-sm font-semibold uppercase tracking-[0.3em] text-secondary">Weddings and events</p>
+          <h2 className="mt-4 text-4xl md:text-5xl font-bold">Celebrate with us</h2>
+          <p className="mt-4 text-lg text-background/80 max-w-2xl mx-auto">
+            Weddings, receptions and celebrations in our halls, with rooms for your guests and a team to plan it with you.
+          </p>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <Button asChild size="lg" variant="secondary"><Link href="/events">Explore our halls</Link></Button>
+            <Button asChild size="lg" variant="outline" className="border-background/40 bg-transparent text-background hover:bg-background/10 hover:text-background"><Link href="/events#enquire">Check your date</Link></Button>
+          </div>
+        </div>
+      </section>
+
       {/* Testimonials Section */}
       <section className="py-20 bg-background">
         <div className="container mx-auto px-4">
