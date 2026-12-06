@@ -261,10 +261,10 @@ export default function DashboardPage() {
                       {todayArrivals.map((b: any) => (
                         <div key={b.id} className="flex items-center justify-between py-1.5 border-b last:border-0">
                           <div>
-                            <p className="text-sm font-medium">
+                            <div className="text-sm font-medium">
                               {b.guestName}
                               {b.checkIn < todayStr && <Badge variant="destructive" className="ml-2">Overdue</Badge>}
-                            </p>
+                            </div>
                             <p className="text-xs text-muted-foreground">
                               {b.categoryName}{b.numberOfGuests ? ` · ${b.numberOfGuests} guest${b.numberOfGuests > 1 ? 's' : ''}` : ''}
                               {' · '}{b.numberOfNights} night{b.numberOfNights > 1 ? 's' : ''}
@@ -293,10 +293,10 @@ export default function DashboardPage() {
                       {todayDepartures.map((b: any) => (
                         <div key={b.id} className="flex items-center justify-between py-1.5 border-b last:border-0">
                           <div>
-                            <p className="text-sm font-medium">
+                            <div className="text-sm font-medium">
                               {b.guestName}
                               {b.checkOut < todayStr && <Badge variant="destructive" className="ml-2">Overdue</Badge>}
-                            </p>
+                            </div>
                             <p className="text-xs text-muted-foreground">
                               {b.roomNumber ? `Room ${b.roomNumber}` : b.categoryName}
                               {' · '}{b.numberOfNights} night{b.numberOfNights > 1 ? 's' : ''}
