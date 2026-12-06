@@ -8,7 +8,7 @@ import { Menu, ChevronDown, Sparkles } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Sheet, SheetContent, SheetTrigger, SheetClose, SheetTitle, SheetDescription } from '../ui/sheet';
 import { cn } from '@/lib/utils';
-import { Logo } from '@/components/logo';
+import { Brand } from '@/components/logo';
 import { formatINR } from '@/lib/format';
 import type { RoomCategory } from '@/lib/types';
 
@@ -45,7 +45,7 @@ export function Header({ categories }: { categories: RoomCategory[] }) {
       <div className="container mx-auto px-4">
         <div className="flex h-20 items-center justify-between">
           <Link href="/">
-            <Logo />
+            <Brand />
           </Link>
 
           {/* Desktop Navigation */}
@@ -131,7 +131,7 @@ export function Header({ categories }: { categories: RoomCategory[] }) {
                   <div className="flex flex-col h-full">
                     <div className="flex items-center px-6 py-4 border-b">
                       <Link href="/">
-                        <Logo />
+                        <Brand />
                       </Link>
                     </div>
                     <nav className="flex flex-col flex-grow px-6 py-8 gap-1">

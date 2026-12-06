@@ -14,7 +14,7 @@ export function Footer({ contact }: { contact: HotelContact }) {
           {/* Column 1: Logo & Mission */}
           <div className="lg:col-span-2">
             <Link href="/">
-              <Logo variant="footer" className="h-auto w-72" />
+              <Logo variant="dark" className="h-auto w-72" />
             </Link>
             <p className="mt-6 text-base max-w-sm">
               Our mission is to provide a sanctuary of peace, comfort, and heartfelt hospitality for every guest.

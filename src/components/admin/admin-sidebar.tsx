@@ -102,8 +102,8 @@ export function AdminSidebar() {
     <>
       {/* ── Desktop sidebar ── */}
       <aside className="hidden md:flex w-64 flex-shrink-0 bg-sidebar text-sidebar-foreground flex-col border-r border-sidebar-border">
-        <div className="h-16 flex items-center px-6 border-b border-sidebar-border">
-          <Logo />
+        <div className="h-20 flex items-center px-6 border-b border-sidebar-border">
+          <Logo variant="dark" className="h-16 w-auto" />
         </div>
         <div className="flex-1 overflow-y-auto">
           <NavItems pathname={pathname} />
@@ -121,7 +121,7 @@ export function AdminSidebar() {
         >
           <Menu className="h-6 w-6" />
         </Button>
-        <Logo />
+        <Logo variant="dark" className="h-10 w-auto" />
         <div className="w-10" /> {/* spacer to centre logo */}
       </div>
 
@@ -130,7 +130,7 @@ export function AdminSidebar() {
         <SheetContent side="left" className="w-72 p-0 bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
           <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
           <div className="h-14 flex items-center px-6 border-b border-sidebar-border">
-            <Logo />
+            <Logo variant="dark" className="h-10 w-auto" />
           </div>
           <div className="flex-1 overflow-y-auto h-[calc(100vh-3.5rem)]">
             <NavItems pathname={pathname} onNavigate={() => setMobileOpen(false)} />
