@@ -4,57 +4,57 @@
 
 @layer base {
   :root {
-    --background: 36 80% 98%; /* Off White #FDFAF6 */
-    --foreground: 25 32% 18%; /* Deep Brown #3D2B1F */
+    --background: 11 100% 98%; /* Blush White #FFF6F4 */
+    --foreground: 344 68% 17%; /* Deep Burgundy #4A0E1E */
 
-    --card: 41 69% 91%; /* Pale Gold #F5ECD9 */
-    --card-foreground: 25 32% 18%;
+    --card: 5 59% 91%; /* Soft Rose #F6DEDC */
+    --card-foreground: 344 68% 17%;
 
-    --popover: 36 80% 98%;
-    --popover-foreground: 25 32% 18%;
+    --popover: 11 100% 98%;
+    --popover-foreground: 344 68% 17%;
 
-    --primary: 39 45% 51%; /* Primary Gold #B8924A */
-    --primary-foreground: 36 80% 98%; /* Off White for text on gold */
+    --primary: 344 68% 33%; /* Burgundy #8E1B3A */
+    --primary-foreground: 0 0% 100%; /* White for text on burgundy */
 
-    --secondary: 40 48% 63%; /* Light Gold #D4AE6E */
-    --secondary-foreground: 25 32% 18%;
+    --secondary: 356 56% 82%; /* Blush Pink #EBB9BC */
+    --secondary-foreground: 344 68% 17%;
 
-    --muted: 41 69% 91%; /* Pale Gold */
-    --muted-foreground: 25 37% 26%; /* Mid Brown */
+    --muted: 5 59% 91%; /* Soft Rose */
+    --muted-foreground: 346 35% 31%; /* Muted Wine #6B3441 */
 
-    --accent: 40 48% 63%; /* Light Gold #D4AE6E */
-    --accent-foreground: 25 32% 18%;
+    --accent: 356 56% 82%; /* Blush Pink #EBB9BC */
+    --accent-foreground: 344 68% 17%;
 
-    --destructive: 0 43% 44%; /* Status Red #A04040 */
-    --destructive-foreground: 36 80% 98%;
+    --destructive: 0 70% 42%; /* Alert Red, kept brighter than the burgundy brand colour */
+    --destructive-foreground: 11 100% 98%;
 
-    --border: 41 50% 85%; /* Lighter Pale Gold for borders */
-    --input: 41 50% 85%;
-    --ring: 39 45% 51%; /* Primary Gold */
+    --border: 356 46% 85%; /* Rose border #EBC9CB */
+    --input: 356 46% 85%;
+    --ring: 344 68% 33%; /* Burgundy */
 
     --radius: 0.5rem;
   }
 
   .dark {
-    --background: 25 32% 18%; /* Deep Brown */
-    --foreground: 36 80% 98%; /* Off White */
-    --card: 25 37% 26%; /* Mid Brown */
-    --card-foreground: 36 80% 98%;
-    --popover: 25 32% 18%;
-    --popover-foreground: 36 80% 98%;
-    --primary: 39 45% 51%;
-    --primary-foreground: 25 32% 18%;
-    --secondary: 40 48% 63%;
-    --secondary-foreground: 25 32% 18%;
-    --muted: 25 37% 26%;
-    --muted-foreground: 36 80% 98%;
-    --accent: 40 48% 63%;
-    --accent-foreground: 25 32% 18%;
-    --destructive: 0 43% 44%;
-    --destructive-foreground: 36 80% 98%;
-    --border: 25 37% 26%;
-    --input: 25 37% 26%;
-    --ring: 39 45% 51%;
+    --background: 345 62% 10%; /* Night Wine #2B0A12 */
+    --foreground: 11 100% 98%; /* Blush White */
+    --card: 344 68% 17%; /* Deep Burgundy */
+    --card-foreground: 11 100% 98%;
+    --popover: 345 62% 10%;
+    --popover-foreground: 11 100% 98%;
+    --primary: 346 50% 54%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 356 56% 82%;
+    --secondary-foreground: 344 68% 17%;
+    --muted: 344 68% 17%;
+    --muted-foreground: 11 100% 98%;
+    --accent: 356 56% 82%;
+    --accent-foreground: 344 68% 17%;
+    --destructive: 0 70% 42%;
+    --destructive-foreground: 11 100% 98%;
+    --border: 344 68% 17%;
+    --input: 344 68% 17%;
+    --ring: 346 50% 54%;
   }
 }
 

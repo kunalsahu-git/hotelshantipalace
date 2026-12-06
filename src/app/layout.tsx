@@ -22,7 +22,7 @@ const fraunces = Fraunces({
 });
 
 export const viewport: Viewport = {
-  themeColor: '#FDFAF6',
+  themeColor: '#FFF6F4',
 };
 
 const DEFAULT_DESCRIPTION =

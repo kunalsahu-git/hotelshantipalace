@@ -1,8 +1,7 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
-import { Bed, Users, ShieldCheck } from 'lucide-react';
+import { Bed, Users, ShieldCheck, Flower2 } from 'lucide-react';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
-import { LotusIcon } from '@/components/icons/lotus-icon';
 import { ImageGallery } from '@/components/about/image-gallery';
 
 export const metadata: Metadata = {
@@ -35,7 +34,7 @@ const features = [
     description: 'We adhere to the highest standards of cleanliness for your peace of mind.',
   },
   {
-    icon: LotusIcon,
+    icon: Flower2,
     title: 'Peaceful Environment',
     description: 'Find your calm in our serene spaces, away from the hustle and bustle.',
   },
